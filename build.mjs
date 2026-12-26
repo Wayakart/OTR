@@ -4,3 +4,24 @@ await build({entryPoints:['client.mjs'],bundle:true,minify:true,outfile:'public/
 const files=['README.md','LICENSE','SECURITY.md','protocol.mjs','reviews.json','client.mjs','api/registry.js','public/index.html','public/style.css','build.mjs','buffer.mjs','vercel.json','package.json','test.mjs']
 fs.mkdirSync('public/source',{recursive:true})
 for(const f of files)fs.copyFileSync(f,'public/source/'+f.replace('/','-')+'.txt')
+// Render the public walkthrough from the same browser bundle, without any wallets.
+if(process.platform==='linux'){
+ const {chromium}=await import('playwright-core')
+ const {default:runtime}=await import('@sparticuz/chromium')
+ const browser=await chromium.launch({args:runtime.args,executablePath:await runtime.executablePath(),headless:true})
+ try{
+ const p=await browser.newPage({viewport:{width:1400,height:840}})
+ await p.route('**/*',r=>{const path=new URL(r.request().url()).pathname;return path.startsWith('/api')?r.fulfill({json:[]}):r.fulfill({path:'public'+(path==='/'?'/index.html':path)})})
+ await p.goto('https://localhost/')
+ for(const k of ['home','demo','nine','ten','api','source','registry']){
+ if(['nine','ten'].includes(k))await p.click('#plus',{timeout:3000})
+ else await p.goto('https://localhost/#'+k)
+ await p.waitForTimeout(550)
+ if(!await p.locator('main h1,main h2').count()||await p.locator('dialog[open]').count())throw Error('Page failed '+k)
+ if(k==='ten'&&!await p.getByText('Quorum reached.',{exact:true}).count())throw Error('Demo did not advance')
+ const jpg=await p.screenshot({type:'jpeg',quality:92})
+ fs.writeFileSync('public/'+k+'.jpg',jpg)
+ fs.writeFileSync('public/source/'+k+'.txt',jpg.toString('base64'))
+ }
+ }finally{await browser.close()}
+}
