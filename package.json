@@ -1,0 +1,1 @@
+{"name":"open-token-registry","version":"0.1.0","private":true,"type":"module","license":"Apache-2.0","scripts":{"test":"node --test test.mjs","build":"node build.mjs"},"dependencies":{"@solana/web3.js":"1.98.4","@vercel/blob":"^2.3.0","buffer":"6.0.3","bs58":"4.0.1","tweetnacl":"1.0.3","esbuild":"0.28.2"}}

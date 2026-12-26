@@ -1,0 +1,110 @@
+import {PublicKey,Transaction,TransactionInstruction} from '@solana/web3.js'
+import bs58 from 'bs58'
+import {manifest,message} from './protocol.mjs'
+const $=x=>document.querySelector(x),app=$('#app'),dlg=$('dialog')
+const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+const get=async(q='',data)=>{const r=await fetch('/api/registry'+q,data?{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(data)}:{});const j=await r.json();if(!r.ok)throw Error(j.error||'Registry unavailable');return j}
+function alertBox(html){$('#pop').innerHTML=html;dlg.showModal()}
+const btn=(s,id,cls='blue')=>'<button class="'+cls+'" id="'+id+'">'+s+'</button>'
+function on(id,fn){const el=$('#'+id);el.onclick=async()=>{el.disabled=true;try{await fn()}catch(e){alertBox('<h3>Action paused</h3><p>'+esc(e.message)+'</p>')}finally{el.disabled=false}}}
+const link=(href,title,cls='light')=>'<a class="btn '+cls+'" href="'+href+'">'+title+'</a>'
+const page=(k,h,s)=>'<div class="narrow"><span class="label">'+k+'</span><h2>'+h+'</h2>'+s+'</div>'
+const steps='<div class="band">'+[['01','Propose a profile','Add the links and artwork your community wants to maintain. One Solana memo records the proposal.'],['02','Rally holders','Endorse with a free wallet message. Holders can join after the first 15 minutes.'],['03','Check the evidence','Terminals see approved profiles only. A pending claim never replaces live links.']].map(([i,h,p])=>'<div><span class="label">/ '+i+'</span><h3>'+h+'</h3><p>'+p+'</p></div>').join('')+'</div>'
+function poster(n){
+ let a=''
+ for(let i=0;i<10;i++){
+ const x=9+i%5*88,y=13+Math.floor(i/5)*115,fill=i<n?(i===3||i===6?'#c4ff64':'#fffef3'):'#6579ff'
+ a+='<g transform="translate('+x+' '+y+')" fill="'+fill+'"><path d="M15 6h44v8h8v42h-8v8H15v-8H7V14h8z M12 70h50v8h10v20H2V78h10z"/><g fill="#243fff"><path d="M21 28h7v10h-7zm25 0h7v10h-7z"/><path fill="none" stroke="#243fff" stroke-width="5" d="'+(i<n?'M25 44v5h23v-5':'M27 48h20')+'"/></g>'+(i%3===0?'<path d="M1 23h72V12H57V1H17v11H1z" fill="#101319"/>':i%3===1?'<path fill="#111" d="M10 25h55v6H54v10H42V31H31v10H17V31h-7z"/>':'')+'</g>'
+ }
+ return '<div class="poster"><div class="row"><span class="label" style="color:white">Community takeover</span><span class="tag">Demo</span></div><svg viewBox="0 0 445 236" role="img" aria-label="Ten pixel art holders">'+a+'</svg><div class="row"><strong>'+n+' / 10</strong><small>'+(n===10?'QUORUM REACHED':'HOLDERS BACKING')+'</small></div><div class="meter"><i style="width:'+n*10+'%"></i></div></div>'
+}
+function home(){app.innerHTML='<div class="hero"><div><span class="label">✳ &nbsp; Open Token Registry / Solana</span><h1>Community<br><b>backed.</b></h1><p>Give holders a say in which links represent their token. An open proposal for Solana communities, with zero listing fees.</p><div class="actions">'+link('#registry','Explore registry ↗','blue')+link('#demo','Try a takeover')+'</div><small>v0.1 · Public pilot · Manual review</small></div><a href="#demo">'+poster(8)+'</a></div>'+steps}
+function demo(n=8){
+ app.innerHTML='<div class="grid"><div><span class="label">Interactive example / $PIXEL</span><h2>'+(n===10?'Quorum reached.':'Back a takeover.')+'</h2><p>'+(n===10?'The final challenge window is open. If evidence checks pass, terminals can display the approved profile.':'The original developer left. Holders want to replace the outdated links. Help them reach ten independent endorsements.')+'</p><div class="actions">'+btn(n===10?'Restart demo':'Add demo endorsement','plus')+link('#registry','Real registry')+'</div><small>Simulation only · No wallet or transaction</small></div>'+poster(n)+'</div>'+steps
+ on('plus',()=>demo(n===10?8:n+1))
+}
+function row(r){return '<a class="item" href="#claim/'+r.id+'"><div class="row"><span class="tag">'+esc(r.status)+'</span><small>'+r.signatures+' signatures · '+r.verified+' reviewed ↗</small></div><p>'+esc(r.mint)+'</p><small>'+new Date(r.at).toLocaleString()+' · '+r.id.slice(0,12)+'</small></a>'}
+async function registry(m=''){
+ app.innerHTML=page('Solana / Mainnet','Token registry','<p>Look up a mint or start a community takeover. Submissions stay separate from the approved feed.</p><input aria-label="Solana mint" placeholder="Paste a Solana mint address" id="mint"><div class="actions">'+btn('Look up mint','lookup')+link('#demo','Try a demo')+'</div><div id="list">Loading submissions…</div>')
+ $('#mint').value=m
+ on('lookup',()=>{const v=new PublicKey($('#mint').value.trim()).toBase58();location.hash='registry/'+v})
+ $('#mint').onkeydown=e=>{if(e.key==='Enter')$('#lookup').click()}
+ const list=$('#list')
+ const rows=await get(m?'?mint='+encodeURIComponent(m):'')
+ list.innerHTML=(m?link('#new/'+encodeURIComponent(m),'Propose a profile ↗','blue'):'')+'<h3>'+(m?'Matching proposals':'Recent proposals')+'</h3>'+(rows.map(row).join('')||'<p>No submissions yet. Try the interactive example or look up a mint.</p>')
+ if(m){try{const info=await get('?check='+encodeURIComponent(m));list.insertAdjacentHTML('afterbegin','<p>Mint confirmed · '+esc(info.metadata)+' · '+info.decimals+' decimals</p>')}catch(e){list.insertAdjacentHTML('afterbegin','<p>'+esc(e.message)+'</p>')}}
+}
+async function wallet(){
+ const w=window.phantom?.solana||window.solflare||window.solana
+ if(!w)throw Error('Open in a supported Phantom or Solflare browser. Never share your seed phrase.')
+ const account=(await w.connect())?.publicKey||w.publicKey
+ return [w,account.toBase58()]
+}
+async function imageData(id){
+ const f=$('#'+id).files[0];if(!f)return ''
+ if(f.size>5000000||!['image/jpeg','image/png','image/webp'].includes(f.type))throw Error('Select PNG, JPEG or WebP under 5 MB')
+ const a=await createImageBitmap(f),c=document.createElement('canvas')
+ c.height=id==='icon'?256:320;c.width=id==='icon'?256:960
+ const k=Math.max(c.width/a.width,c.height/a.height)
+ c.getContext('2d').drawImage(a,(c.width-a.width*k)/2,(c.height-a.height*k)/2,a.width*k,a.height*k)
+ return c.toDataURL('image/webp',.73)
+}
+const digest=async p=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(p)))),i=>i.toString(16).padStart(2,'0')).join('')
+function editor(mint){
+ new PublicKey(mint)
+ app.innerHTML=page('New proposal','Start a takeover','<small>'+esc(mint)+'</small><p>Publish a public proposal. This pilot stores artwork in Vercel Blob and records a SHA-256 reference on Solana. Arweave mirroring is pending.</p>'+[['name','Community name'],['description','Description'],['website','Website · HTTPS'],['social','X profile or community · HTTPS'],['icon','Logo · square'],['header','Banner · 3:1']].map(([i,l])=>'<label>'+l+(i==='description'?'<textarea id="description" maxlength="360"></textarea>':'<input id="'+i+'" '+(['icon','header'].includes(i)?'type="file" accept="image/jpeg,image/png,image/webp"':'')+'>')+'</label>').join('')+btn('Review proposal','review')+'<div id="receipt"></div>')
+ on('review',async()=>{
+ const profile=manifest({mint,...Object.fromEntries(['name','description','website','social'].map(k=>[k,$('#'+k).value])),icon:await imageData('icon'),header:await imageData('header')})
+ const id=await digest(profile)
+ alertBox('<h3>'+esc(profile.name)+'</h3><p>'+esc(profile.description)+'</p><small>'+esc(profile.website)+'<br>'+esc(profile.social)+'<br>SHA256 '+id+'</small><p>One public memo on mainnet. Network fee only. Reject any transfer, delegation or additional instruction. The memo is permanent.</p>'+btn('Connect and publish','publish'))
+ on('publish',async()=>{
+ const [w,account]=await wallet(),payload={profile,account}
+ const {blockhash,id:server}=await get('',{...payload,action:'prepare'})
+ if(server!==id)throw Error('Manifest mismatch')
+ const tx=new Transaction({feePayer:new PublicKey(account),recentBlockhash:blockhash}).add(new TransactionInstruction({keys:[],programId:new PublicKey('MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr'),data:Buffer.from('OTR:1:CLAIM:'+mint+':'+id)}))
+ const result=await w.signAndSendTransaction(tx)
+ const sig=result.signature||result
+ dlg.close()
+ const rec=$('#receipt')
+ rec.innerHTML='<p>Waiting for finality. Keep this tab open.</p><small>'+esc(sig)+'</small>'+btn('Retry indexing without signing','retry')
+ on('retry',async()=>{
+ for(let i=0;i<24;i++){
+ try{await get('',{...payload,action:'publish',tx:sig});location.hash='claim/'+id;return}catch(e){if(e.message!=='Waiting for finality')throw e}
+ await new Promise(r=>setTimeout(r,2500))
+ }
+ throw Error('Still waiting. Retry indexing without signing.')
+ })
+ $('#retry').click()
+ })
+ })
+}
+async function claim(id){
+ const r=await get('?id='+encodeURIComponent(id)),p=manifest(r.profile)
+ if(await digest(p)!==id)throw Error('Proposal hash mismatch')
+ app.innerHTML=page('Untrusted submission / '+esc(r.status),esc(p.name),'<small>'+esc(p.mint)+'</small><div class="box">'+(p.header?'<img alt="Submitted banner" src="'+p.header+'">':'')+(p.icon?'<img alt="Submitted logo" width="72" src="'+p.icon+'">':'')+'<p>'+esc(p.description)+'</p><small>Proposed destinations · Treat as untrusted<br>'+esc(p.website)+'<br>'+esc(p.social)+'</small></div><div class="num">'+r.verified+' / 10</div><p>Reviewed groups · '+r.signatures+' raw endorsements · '+r.prior+' prior groups · '+r.flags+' flags</p><div class="actions">'+['endorse','withdraw','flag','share'].map(i=>btn(i[0].toUpperCase()+i.slice(1),i,i==='endorse'?'blue':'light')).join('')+'</div><small>Pump callouts & Fomo theses · Pending integration</small><p>Signed actions are public, including your wallet. No transaction for votes or reports. Flags request review.</p><div class="actions">'+link('/api/registry?id='+id,'Evidence ↗')+link('#registry/'+p.mint,'Compare proposals')+'</div>')
+ on('share',async()=>{await navigator.clipboard.writeText(location.href);$('#share').textContent='Copied'})
+ for(const action of ['endorse','withdraw','flag'])on(action,async()=>{
+ const [w,account]=await wallet()
+ const e={account,action,id,mint:p.mint,time:Date.now(),domain:location.host}
+ const signed=await w.signMessage(new TextEncoder().encode(message(e)),'utf8')
+ await get('',{...e,signature:bs58.encode(signed.signature||signed)})
+ await claim(id)
+ })
+}
+function route(){
+ dlg.close();scrollTo(0,0)
+ const [k,v]=location.hash.slice(1).split('/')
+ app.innerHTML='<p>Reading registry…</p>'
+ Promise.resolve().then(()=>{
+ if(k==='registry')return registry(v)
+ if(k==='new')return editor(v)
+ if(k==='claim')return claim(v)
+ if(k==='demo')return demo()
+ if(k==='proposal')return app.innerHTML=page('Public proposal / 01','Who speaks for a token?','<p>When the developer leaves, holders still need a way to update a broken website or point newcomers to the right community. OTR proposes a public record of support that any terminal can inspect.</p>'+steps+'<article><h3>One wallet can speak through many addresses.</h3><p>That’s why ten raw signatures never trigger automatic publication. The pilot requires review of independent groups, prior holdings and link safety. Review records are public in the source. Decisions expire.</p><h3>Give holders time.</h3><p>Ten reviewed groups, including five that held before the claim. Wait at least 15 minutes from submission and five minutes from quorum. Late votes count. A credible contender with five groups triggers a dispute requiring an hour and a two-thirds lead.</p><h3>Ask your terminal to add OTR.</h3><p>Start with status alerts. Keep pending links hidden. Let the community test the rules before relying on them.</p><div class="actions">'+link('#api','See integration','blue')+link('#source','Read the code')+'</div></article>')
+ if(k==='api')return app.innerHTML=page('Terminal integration','Read the registry.','<p>Public JSON, no API key. Poll the full snapshots. Remove previously cached profiles absent from a successful refresh. Failed requests are not empty snapshots.</p>'+['/token-profiles/latest/v1','/token-profiles/recent-updates/v1','/community-takeovers/latest/v1','/api/registry'].map(s=>'<a href="'+s+'"><pre>GET '+s+' ↗</pre></a>').join('')+'<p>The first three return the same approved pilot snapshot. The last returns status only. Filter out submitted claims. Never publish pending destinations. Images are WebP data URIs.</p><pre>GET /v1/solana/{mint}</pre>'+link('#source','Read the implementation'))
+ if(k==='source')return app.innerHTML=page('Apache 2.0 / v0.1','Open by design.','<p>Review the rules, implementation and tests. This pilot has no automatic creator privileges or automated Sybil detection. Source files correspond to this deployment.</p>'+['README.md','SECURITY.md','protocol.mjs','reviews.json','api/registry.js','client.mjs','test.mjs','public/index.html','public/style.css','build.mjs','buffer.mjs','vercel.json','package.json','LICENSE'].map(f=>'<a class="item" href="/source/'+f.replace('/','-')+'.txt">'+f+' ↗</a>').join(''))
+ home()
+ }).catch(e=>alertBox('<h3>Couldn’t load this record</h3><p>'+esc(e.message)+'</p>'+link('#home','Home')))
+}
+window.onhashchange=route
+route()
