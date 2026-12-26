@@ -13,10 +13,14 @@ if(process.platform==='linux'){
  const p=await browser.newPage({viewport:{width:1400,height:840}})
  await p.route('**/*',r=>{const path=new URL(r.request().url()).pathname;return path.startsWith('/api')?r.fulfill({json:[]}):r.fulfill({path:'public'+(path==='/'?'/index.html':path)})})
  await p.goto('https://localhost/')
- for(const k of ['home','demo','nine','ten','api','source','registry']){
+ for(const k of ['home','demo','methods','nine','ten','api','source','registry']){
  if(['nine','ten'].includes(k))await p.click('#plus',{timeout:3000})
  else await p.goto('https://localhost/#'+k)
  await p.waitForTimeout(550)
+ if(k==='methods'){
+  if(!await p.getByText('Endorse on Pump.fun').isDisabled())throw Error('Pump must stay disabled')
+  if(!await p.getByText('Post on Fomo').isDisabled())throw Error('Fomo must stay disabled')
+ }
  if(!await p.locator('main h1,main h2').count()||await p.locator('dialog[open]').count())throw Error('Page failed '+k)
  if(k==='ten'&&!await p.getByText('Quorum reached.',{exact:true}).count())throw Error('Demo did not advance')
  const jpg=await p.screenshot({type:'jpeg',quality:92})

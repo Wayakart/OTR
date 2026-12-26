@@ -1,5 +1,5 @@
 # Open Token Registry
-Public proposal v0.1 by Wayak. Apache 2.0. No protocol token or listing charge.
+Public proposal v0.2 by Wayak. Apache 2.0. No protocol token or listing charge.
 
 Give communities a way to maintain Solana token links after a developer leaves. This is a pilot. Review and challenge the rules in GitHub Issues. Ask terminals to integrate the status feed first.
 
