@@ -1,6 +1,9 @@
-# Pilot security
-Treat every external destination and all user content as untrusted. Never enter wallet secrets. Only publication should request a transaction. Check that there is exactly one SPL Memo instruction, no transfer, no delegation and a normal network fee. Simulations are advisory. Use a separate low-balance publishing wallet. Refuse unexpected instructions. Do not sign opaque text.
+# Voting pilot safety
 
-Endorsement, withdrawal and flag actions request readable UTF-8 signMessage only, tied to host, mainnet, account, mint, action, digest and timestamp. Submit within five minutes. The server verifies Ed25519 signatures and requires increasing timestamps per account and mint for votes. All evidence is public. Signatures prove control of keys, not humans. Protocol review does not establish investment safety.
+Use a separate disposable devnet wallet. Confirm the network and final image crops. Reject unexpected instructions, delegation, transfers, extra signers, or requests for secrets. The only expected transaction is one Memo from the publishing account. Simulations do not guarantee final execution. Two publishers can race between fee preview and finality. Only one can register. A network fee cannot be refunded.
 
-Report suspect proposals with Flag. Use private GitHub security reporting if enabled for implementation concerns. Do not publish secrets. This pilot has not had an independent audit. Public RPC availability, spam, storage limits and review latency can delay updates. No automatic distribution without explicit review.
+Endorse, withdraw and flag request UTF-8 signMessage. The message includes protocol version, host, network, account, action, mint, profile digest and issue time. A signed message is public and expires for submission after five minutes. The last admitted action per wallet and round is used. A fee recipient has no privileged role.
+
+There are no manual review files. Treat holder groups as estimates and every destination as untrusted. URL syntax checks, flags and balance checks cannot certify a site. Review the public evidence and use independent verification. Current administration of the collector, storage and RPC access remains centralized. Use private reporting for implementation concerns. This pilot has no independent security audit.
+
+Do not commit key files, credentials, test identities with real funds or .env files. Use dedicated test storage. Never enable a mainnet network flag on a preview. The optional archive is public and effectively irreversible. No ballot needs a permanent media upload.

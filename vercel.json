@@ -8,11 +8,15 @@
     },
     {
       "source": "/community-takeovers/latest/v1",
-      "destination": "/api/registry?feed=latest"
+      "destination": "/api/registry?feed=cto"
     },
     {
       "source": "/v1/solana/:mint",
       "destination": "/api/registry?mint=:mint"
+    },
+    {
+      "source": "/v1/events",
+      "destination": "/api/registry?events=1"
     }
   ],
   "headers": [

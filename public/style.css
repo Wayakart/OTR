@@ -6,3 +6,4 @@
 @media(max-width:700px){nav{gap:6px;font-size:13px}.routes{grid-template-columns:1fr}summary{font-size:17px}.method{min-height:0}}
 
 .archive{display:flex;gap:10px;align-items:center}.archive input{width:20px;margin:0;height:20px}.pump .tag{font-size:10px}.sample{overflow-wrap:anywhere}
+.testnet{background:#d8ffad;font:600 13px Menlo,monospace;text-align:center;padding:12px;border-radius:12px;margin-top:12px}select{padding:10px;font:inherit;margin:8px;border:1px solid;border-radius:10px}#clock{display:block;background:#d8ffad;padding:18px;border-radius:14px}dialog small,.box,details{overflow-wrap:anywhere}

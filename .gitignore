@@ -6,3 +6,6 @@ node_modules
 coverage/
 public/app.js*
 public/source/
+qa-output/
+
+private-mirror/

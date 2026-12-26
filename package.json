@@ -1,6 +1,6 @@
 {
   "name": "open-token-registry",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "license": "Apache-2.0",
@@ -19,6 +19,7 @@
   },
   "devDependencies": {
     "playwright-core": "1.55.0",
-    "@sparticuz/chromium": "140.0.0"
+    "@sparticuz/chromium": "140.0.0",
+    "@solana/spl-token": "0.4.14"
   }
 }
