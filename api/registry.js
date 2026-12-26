@@ -1,3 +1,5 @@
+import {archive,archiveLimit,turboClient} from '../archive.mjs'
+import {checkCallouts} from '../pump.mjs'
 import {PublicKey,Transaction,TransactionInstruction} from '@solana/web3.js'
 import {createHash} from 'node:crypto'
 import nacl from 'tweetnacl'
@@ -6,7 +8,7 @@ import reviews from '../reviews.json' with {type:'json'}
 import {manifest,message,resolve} from '../protocol.mjs'
 const memo='MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr'
 const hash=p=>createHash('sha256').update(JSON.stringify(p)).digest('hex')
-function requireThat(ok,msg){if(!ok)throw Error(msg)}
+function requireThat(ok,msg){if(!ok)throw Object.assign(Error(msg),{public:true})}
 async function rpc(method,...params){
  const r=await fetch(process.env.SOLANA_RPC_URL||'https://api.mainnet-beta.solana.com',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({id:1,jsonrpc:'2.0',method,params}),signal:AbortSignal.timeout(9000)})
  requireThat(r.ok,'Solana RPC unavailable. Retry later.')
@@ -33,7 +35,7 @@ export default async function handler(req,res){
  if(req.method==='GET'&&q.check)return send(await checkMint(q.check))
  const {get,put}=await import('@vercel/blob')
  const path='registry-v1.json', options={access:'private'}
- const blob=await get(path,{...options,useCache:false})
+ const blob=await get(path,{...options,useCache:false,headers:{'Accept-Encoding':'identity'}})
  const db=blob?await new Response(blob.stream).json():{claims:[],events:[]}
  const rows=[...new Set(db.claims.map(c=>c.mint))].flatMap(m=>resolve(db.claims.filter(c=>c.mint===m),db.events.filter(e=>e.mint===m),reviews))
  if(req.method==='GET'){
@@ -44,7 +46,12 @@ export default async function handler(req,res){
   if(q.id){
    const c=db.claims.find(c=>c.id===q.id)
    requireThat(c,'Proposal not found')
-   return send({...c,...rows.find(r=>r.id===q.id),evidence:db.events.filter(e=>e.mint===c.mint)})
+   if(c.archive?.state==='requested'){
+    const a=await get('archives/'+c.id+'.json',{...options,useCache:false})
+    if(a)c.archive=await new Response(a.stream).json()
+   }
+   if(q.pump==='1')return send(await checkCallouts(c,process.env.PUMP_API_KEY))
+   return send({...c,pumpConfigured:!!process.env.PUMP_API_KEY,...rows.find(r=>r.id===q.id),evidence:db.events.filter(e=>e.mint===c.mint)})
   }
   return send(rows.filter(r=>!q.mint||r.mint===q.mint).reverse())
  }
@@ -55,7 +62,9 @@ export default async function handler(req,res){
   const profile=manifest(b.profile),{mint}=profile,id=hash(profile)
   await checkMint(mint)
   requireThat(!db.claims.some(c=>c.id===id),'Already submitted')
-  const text='OTR:1:CLAIM:'+mint+':'+id
+  const mirror=b.mirror===true
+  if(mirror)requireThat(Buffer.byteLength(JSON.stringify(profile))<=archiveLimit,'Reduce artwork size')
+  const text='OTR:1:CLAIM:'+mint+':'+id+(mirror?':AR':'')
   if(b.action==='prepare'){
    const blockhash=(await rpc('getLatestBlockhash',{commitment:'confirmed'})).value.blockhash
    const tx=new Transaction({feePayer:new PublicKey(account),recentBlockhash:blockhash}).add(new TransactionInstruction({programId:new PublicKey(memo),keys:[],data:Buffer.from(text)}))
@@ -69,7 +78,7 @@ export default async function handler(req,res){
   requireThat(tx,'Waiting for finality')
   const msg=tx.transaction.message,i=msg.instructions[0]
   requireThat(!tx.meta.err&&msg.accountKeys[0]===account&&msg.instructions.length===1&&msg.accountKeys[i.programIdIndex]===memo&&i.accounts.length===0&&Buffer.from(bs58.decode(i.data)).toString()===text,'Invalid memo')
-  db.claims.push({mint,id,profile,tx:b.tx,account,at:now})
+  db.claims.push({mint,id,profile,tx:b.tx,account,at:now,archive:{state:mirror?'requested':'off'}})
  }else{
   const {action,id,time,signature}=b,c=db.claims.find(c=>c.id===id)
   requireThat(c&&typeof signature==='string'&&signature.length<=90,'Invalid evidence')
@@ -83,9 +92,17 @@ export default async function handler(req,res){
   }
   db.events.push(e)
  }
+ const pending=db.claims.at(-1)
  const data=JSON.stringify(db)
  requireThat(Buffer.byteLength(data)<3500000,'Pilot capacity reached')
  await put(path,data,{...options,addRandomSuffix:false,contentType:'application/json',...(blob?{allowOverwrite:true,ifMatch:blob.blob.etag}:{})})
+ if(b.action==='publish'&&pending.archive.state==='requested'){
+  let result
+  try{result=await archive(pending,await turboClient({get,put}))}catch{result={state:'unconfirmed'}}
+  try{await put('archives/'+pending.id+'.json',JSON.stringify(result),{...options,addRandomSuffix:false})}catch{}
+ }
  return send({ok:true})
- }catch(e){res.status(400).json({error:e.name==='Error'?e.message.slice(0,130):'Request unavailable. Refresh and retry.'})}
+ }catch(e){
+  if(/ETag mismatch|Precondition failed/i.test(e.message))return res.status(409).json({error:'The registry changed. Refresh and retry the signed action.'})
+  res.status(400).json({error:e.public?e.message.slice(0,130):'Request unavailable. Refresh and retry.'})}
 }

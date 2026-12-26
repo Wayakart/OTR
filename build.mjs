@@ -1,7 +1,7 @@
 import {build} from 'esbuild'
 import fs from 'node:fs'
 await build({entryPoints:['client.mjs'],bundle:true,minify:true,outfile:'public/app.js',inject:['buffer.mjs'],define:{'process.env.NODE_ENV':'"production"','global':'globalThis'}})
-const files=['README.md','LICENSE','SECURITY.md','protocol.mjs','reviews.json','client.mjs','api/registry.js','public/index.html','public/style.css','build.mjs','buffer.mjs','vercel.json','package.json','test.mjs']
+const files=['README.md','LICENSE','SECURITY.md','protocol.mjs','archive.mjs','pump.mjs','reviews.json','client.mjs','api/registry.js','public/index.html','public/style.css','build.mjs','buffer.mjs','vercel.json','package.json','test.mjs']
 fs.mkdirSync('public/source',{recursive:true})
 for(const f of files)fs.copyFileSync(f,'public/source/'+f.replace('/','-')+'.txt')
 // Render the public walkthrough from the same browser bundle, without any wallets.
@@ -18,7 +18,7 @@ if(process.platform==='linux'){
  else await p.goto('https://localhost/#'+k)
  await p.waitForTimeout(550)
  if(k==='methods'){
-  if(!await p.getByText('Endorse on Pump.fun').isDisabled())throw Error('Pump must stay disabled')
+  await p.click('#callout',{timeout:3000}); await p.getByText('Call out the takeover',{exact:true}).waitFor({timeout:3000});await p.click('.close')
   if(!await p.getByText('Post on Fomo').isDisabled())throw Error('Fomo must stay disabled')
  }
  if(!await p.locator('main h1,main h2').count()||await p.locator('dialog[open]').count())throw Error('Page failed '+k)

@@ -30,3 +30,33 @@ test('signed actions bind content, origin and freshness',()=>{
  for(const change of [{id:'b'},{domain:'other'},{action:'flag'},{mint:'z'}])assert.throws(()=>verify({...e,...change},e.domain,1000))
  assert.throws(()=>verify(e,e.domain,999999))
 })
+
+import {archive} from './archive.mjs'
+import {createHash} from 'node:crypto'
+import {callout,matches,checkCallouts} from './pump.mjs'
+test('Turbo free allowance, denial, tampered manifest and receipt',async()=>{
+ const profile={mint:'demo'},id=createHash('sha256').update(JSON.stringify(profile)).digest('hex'),claim={id,profile,mint:'demo',tx:'test'}
+ let uploads=0
+ const client={getUploadCosts:async()=>[{winc:'9'}],getFreeStatus:async()=>({bytesRemaining:0}),uploadFile:async o=>{uploads++;assert.equal(o.fileSizeFactory(),JSON.stringify(profile).length);return {id:'a'.repeat(43),winc:'0'}}}
+ assert.equal((await archive(claim,client)).state,'quota')
+ assert.equal(uploads,0)
+ client.getFreeStatus=async()=>({bytesRemaining:10000000})
+ assert.equal((await archive(claim,client)).state,'accepted')
+ await assert.rejects(archive({...claim,id:'other'},client))
+ assert.equal(uploads,1)
+})
+test('Pump lookup cannot award votes or mix up claims',async()=>{
+ const c={id:'ab02'.repeat(16),mint:'test',at:100}
+ const a={coinMint:'test',thesis:callout(c.id),userId:'a',calloutId:'test',createdAt:105}
+ assert.equal(matches(a,c),true)
+ assert.equal(matches({...a,createdAt:55},c),false)
+ assert.equal(matches({...a,coinMint:'other'},c),false)
+ assert.equal(matches({...a,thesis:a.thesis+'notvalid'},c),false)
+ assert.equal((await checkCallouts(c,null)).state,'manual')
+})
+test('two qualified contenders with no majority stay contested',()=>{
+ const second={id:'b',at:0,mint:'demo'},holders={}
+ const rival=events.map((e,i)=>{const account='other'+i;holders[account]={group:account,validUntil:9e6,prior:true};return {...e,id:'b',account}})
+ const out=resolve([...c,second],[...events,...rival],{...r,b:{holders,safeUntil:9e6}},1e6)
+ assert.deepEqual(out.map(x=>x.status),['contested','contested'])
+})
