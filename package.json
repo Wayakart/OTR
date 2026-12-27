@@ -9,6 +9,7 @@
     "build": "node build.mjs"
   },
   "dependencies": {
+    "sharp": "^0.34.5",
     "@solana/web3.js": "1.98.4",
     "@vercel/blob": "^2.3.0",
     "buffer": "6.0.3",

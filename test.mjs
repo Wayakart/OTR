@@ -107,7 +107,7 @@ for(const late of [false,true])test(late?'late tenth vote publishes in the same 
   switch(method){
    case 'getAccountInfo':return {value:{data:{program:'spl-token',parsed:{type:'mint',info:{decimals:6}}}}}
    case 'getTransaction':{
-    if(arg.length>64)return {slot:100,meta:{err:null},transaction:{message:{accountKeys:[accounts[11],memo],instructions:[{accounts:[],programIdIndex:1,data:bs58.encode(Buffer.from(memoText(mint,id,false)))}]}}}
+    if(arg.length>64)return {slot:100,meta:{err:null},transaction:{message:{accountKeys:[accounts[11],memo],instructions:[{accounts:[],programIdIndex:1,data:bs58.encode(Buffer.from(memoText(mint,id,true)))}]}}}
     const n=Number(arg.slice(1))
     return {slot:n+1,meta:{err:null,postTokenBalances:[{accountIndex:1,owner:accounts[n],mint,uiTokenAmount:{amount:'1'}}]},transaction:{message:{accountKeys:[{pubkey:accounts[n]},{pubkey:'t'+n}],instructions:[]}}}
    }
@@ -117,14 +117,20 @@ for(const late of [false,true])test(late?'late tenth vote publishes in the same 
    default:throw Error(method)
   }
  }
- const handler=createHandler({open:async()=>store,now:()=>time,call,schedule:async()=>{}})
+ let available=false
+ const handler=createHandler({open:async()=>store,now:()=>time,call,schedule:async()=>{},
+  storeProfile:async()=>available?{state:'accepted',id:'a'.repeat(43)}:{state:'retry'}})
  async function invoke(body,query={},expect=200){
   let code,data
   await handler({method:body?'POST':'GET',headers:{host:domain,origin:'https://'+domain,'content-type':'application/json'},body,query},{setHeader(){},status(n){code=n;return this},json(x){data=x}})
   assert.equal(code,expect,JSON.stringify(data));return data
  }
  const publish={action:'publish',account:accounts[11],profile:p,tx:bs58.encode(new Uint8Array(64).fill(1))}
+ await invoke({...publish,mirror:false},{},400)
+ assert.equal(files.get('mints/'+mint)?.data.claims.length||0,0)
+ available=true
  await Promise.all([invoke(publish),invoke(publish)])
+ assert.equal(files.get('mints/'+mint).data.claims[0].archive.id,'a'.repeat(43))
  await invoke({...publish,action:'prepare',profile:{...p,round:'1'.repeat(32)}},{},400)
  function sign(i,action='endorse'){
   const e={account:accounts[i],domain,id,time,network,mint,action}
@@ -158,7 +164,7 @@ for(const late of [false,true])test(late?'late tenth vote publishes in the same 
  await invoke(null,{feed:'latest'},503)
  down=false
  const [item]=await invoke(null,{feed:'cto'})
- assert.equal(item.revision,id);assert.equal(item.claimDate,new Date(time).toISOString())
+ assert.equal(item.arweaveId,"a".repeat(43));assert.equal(item.revision,id);assert.equal(item.claimDate,new Date(time).toISOString())
  assert.equal(item.links[0].url,'https://example.org/')
  const rec=await invoke(null,{id})
  assert.equal(replay(rec,domain,time).status,'active')

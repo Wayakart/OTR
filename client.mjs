@@ -1,5 +1,8 @@
+import {convert,sendArt,saveArt,clearArt} from './editor-media.mjs'
+import {roles,sizes} from './media.mjs'
 import {callout} from './pump.mjs'
-import {PublicKey,Transaction,TransactionInstruction} from '@solana/web3.js'
+import {transaction,memoText} from './payment.mjs'
+import {PublicKey} from '@solana/web3.js'
 import bs58 from 'bs58'
 import {manifest,message,begin,admit,finalize,status} from './protocol.mjs'
 const $=x=>document.querySelector(x),app=$('#app'),dlg=$('dialog')
@@ -10,7 +13,7 @@ const btn=(s,id,cls='blue')=>'<button class="'+cls+'" id="'+id+'">'+s+'</button>
 function on(id,fn){const el=$('#'+id);el.onclick=async()=>{el.disabled=true;try{await fn()}catch(e){alertBox('<h3>Action paused</h3><p>'+esc(e.message)+'</p>')}finally{el.disabled=false}}}
 const link=(href,title,cls='light')=>'<a class="btn '+cls+'" href="'+href+'">'+title+'</a>'
 const page=(k,h,s)=>'<div class="narrow"><span class="label">'+k+'</span><h2>'+h+'</h2>'+s+'</div>'
-const steps='<div class="band">'+[['01','Propose a CTO','Paste the CA, update the art and links, then sign one Solana memo.'],['02','Holders vote','15 minutes to review. Ten independent groups, five holding before the proposal. Free wallet signatures.'],['03','OTR indexes it','Once the time and vote thresholds are met, OTR checks balances and publishes automatically. Terminals can pull the update.']].map(([i,h,p])=>'<div><span class="label">/ '+i+'</span><h3>'+h+'</h3><p>'+p+'</p></div>').join('')+'</div>'
+const steps='<div class="band">'+[['01','Propose a CTO','Paste the CA and update the art and links. One Solana transaction records the proposal and covers any Arweave cost.'],['02','Holders vote','At least 15 minutes. Ten estimated holder groups, five holding before the proposal. Free wallet signatures.'],['03','OTR indexes it','Once the time and vote thresholds are met, OTR checks balances and publishes automatically. Terminals can pull the update.']].map(([i,h,p])=>'<div><span class="label">/ '+i+'</span><h3>'+h+'</h3><p>'+p+'</p></div>').join('')+'</div>'
 function poster(n){
  let a=''
  for(let i=0;i<10;i++){
@@ -45,7 +48,7 @@ const roadmap='<article id="progress"><span class="label">Open development / v0.
  ['Planned','Terminal integrations','Test live updates, removals and recovery with trading terminals. Publish working integrations and wallet test results so communities can check what is supported.']
  ].map(([a,b,c],i)=>'<details'+(i===1||i===2?' open':'')+'><summary><span class="tag">'+a+'</span>'+b+'</summary><p>'+c+'</p></details>').join('')+'</article>'
 const rally='<article><span class="label">Pump.fun callouts</span><h2>Rally holders on Pump.</h2><p>Share a proposal code in a callout. For now, holders sign their vote here.</p><div class="actions">'+link('#methods','Try a callout ↗','blue')+link('#roadmap','See the roadmap')+'</div></article>'
-function home(){app.innerHTML='<div class="hero"><div><span class="label">✳ &nbsp; Open Token Registry / Solana</span><h1 class="pitch">Decentralized<br><b>CTO proposals</b><br>on an open source index.</h1><p>Holders vote for 15 minutes. Reach the threshold and OTR indexes the update automatically.</p><div class="actions">'+link('#registry','Propose a CTO ↗','blue')+link('#demo','Try the demo')+'</div><small>One proposal per mint · No listing fee · Single relay pilot</small></div><a href="#demo">'+poster(8)+'</a></div>'+steps+rally+roadmap}
+function home(){app.innerHTML='<div class="hero"><div><span class="label">✳ &nbsp; Open Token Registry / Solana</span><h1 class="pitch">Decentralized<br><b>CTO proposals</b><br>on an open source index.</h1><p>Holders vote for at least 15 minutes. Once the threshold holds and balances check out, OTR indexes the update automatically.</p><div class="actions">'+link('#registry','Propose a CTO ↗','blue')+link('#demo','Try the demo')+'</div><small>One proposal per mint · No listing fee · Single relay pilot</small></div><a href="#demo">'+poster(8)+'</a></div>'+steps+rally+roadmap}
 function demo(n=8,methods=false,scene='vote'){
  const db={claims:[],log:[]},c=begin(db,{id:'demo',mint:'PIXEL',at:0})
  for(let k=0;k<n;k++){
@@ -94,60 +97,63 @@ function picker(){
 }
 const storageKey=mint=>'otr:receipt:'+network+':'+mint
 async function recover(payload){
- const rec=$('#receipt'),{tx,profile}=payload
- rec.innerHTML='<p>Waiting for finality. Retry here without signing again.</p><small>'+esc(tx)+'</small>'+btn('Retry indexing','retry')
+ const rec=$('#receipt'),{tx,profile}=payload,roundId=await digest(profile),done=new Set()
+ rec.innerHTML='<p>Confirming Solana and uploading to Arweave. Retry here without signing again.</p><small>'+esc(tx)+'</small>'+btn('Retry indexing','retry')
  on('retry',async()=>{
   for(let i=0;i<24;i++){
    try{
+    await sendArt(roundId,payload,get,done)
     const {id}=await get('',payload)
+    if(roles.some(k=>profile[k]?.sha256))await clearArt(id).catch(()=>{})
     try{localStorage.removeItem(storageKey(profile.mint))}catch{}
     location.hash='claim/'+id
     return
-   }catch(e){if(e.message!=='Waiting for finality')throw e}
+   }catch(e){if(!['Waiting for finality','Waiting for storage credit','Waiting for Arweave'].includes(e.message))throw e}
    await new Promise(r=>setTimeout(r,2500))
   }
   throw Error('Still waiting. Retry indexing without signing.')
  })
  $('#retry').click()
 }
-async function imageData(id){
- const f=$('#'+id).files[0];if(!f)return ''
- if(f.size>5000000||!['image/jpeg','image/png','image/webp'].includes(f.type))throw Error('Select PNG, JPEG or WebP under 5 MB')
- const a=await createImageBitmap(f),c=document.createElement('canvas')
- c.height=id==='icon'?256:320;c.width=id==='icon'?256:960
- const k=Math.max(c.width/a.width,c.height/a.height)
- c.getContext('2d').drawImage(a,(c.width-a.width*k)/2,(c.height-a.height*k)/2,a.width*k,a.height*k)
- let data
- for(const quality of [.8,.65,.5,.35,.2]){
-  data=c.toDataURL('image/webp',quality)
-  if(data.length<(id==='icon'?27000:70000))break
- }
- return data
-}
 const digest=async p=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(p)))),i=>i.toString(16).padStart(2,'0')).join('')
 function editor(mint){
  new PublicKey(mint)
- app.innerHTML=page('New proposal','Start a takeover','<small>'+esc(mint)+'</small><p>Publish a public proposal. One Solana memo records a fingerprint of your profile. The registry serves the artwork and signed evidence.</p>'+[['name','Community name'],['description','Description'],['website','Website · HTTPS'],['social','X profile or community · HTTPS'],['icon','Logo · square'],['header','Banner · 3:1']].map(([i,l])=>'<label>'+l+(i==='description'?'<textarea id="description" maxlength="360"></textarea>':'<input id="'+i+'" '+(['icon','header'].includes(i)?'type="file" accept="image/jpeg,image/png,image/webp"':'')+'>')+'</label>').join('')+ '<label class="archive"><input id="mirror" type="checkbox"> Also request permanent public storage on Arweave</label><p>Free allowance only. Once uploaded, the artwork, description and links cannot be deleted. If storage is unavailable, your proposal stays in the registry.</p>'+picker()+btn('Review proposal','review')+'<div id="receipt"></div>')
+ app.innerHTML=page('New proposal','Start a takeover','<small>'+esc(mint)+'</small><p>Your profile goes to Arweave. One Solana transaction records its fingerprint and pays any storage cost. OTR charges no listing fee.</p>'+[['name','Community name'],['description','Description'],['website','Website · HTTPS'],['social','X profile or community · HTTPS'],['icon','Logo · 1000 × 1000 px · up to 1 MB'],['header','Banner · 2048 × 683 px · up to 2 MB']].map(([i,l])=>'<label>'+l+(i==='description'?'<textarea id="description" maxlength="360"></textarea>':'<input id="'+i+'" '+(['icon','header'].includes(i)?'type="file" accept="image/jpeg,image/png,image/webp,image/gif"':'')+'>')+'</label>').join('')+ '<p>Static images · JPEG, PNG or WebP up to 10 MB before compression. We center-crop and convert to WebP.</p><p>GIF or animated WebP · Square logo up to 512 × 512 and 3 MB. Banner up to 1500 × 500 and 5 MB, 3:1. Animations stay at their original size. Smaller files cost less to store.</p><p>'+(network==='devnet'?'Devnet accepts free storage only. Use a small image or leave artwork blank.':'')+'</p><p>Your artwork, description and links will be public and permanent, even if the vote fails. Voting starts once Turbo accepts the upload for Arweave.</p>'+picker()+btn('Review proposal','review')+'<div id="receipt"></div>')
  let saved;try{saved=localStorage.getItem(storageKey(mint))}catch{}
  if(saved){
   $('#receipt').innerHTML='<p>You have a saved receipt.</p>'+btn('Resume without signing','resume')
   on('resume',()=>recover(JSON.parse(saved)))
  }
  on('review',async()=>{
- const profile=manifest({mint,round:crypto.randomUUID().replaceAll('-',''),...Object.fromEntries(['name','description','website','social'].map(k=>[k,$('#'+k).value])),icon:await imageData('icon'),header:await imageData('header')})
- const id=await digest(profile),mirror=$('#mirror').checked
- if(new TextEncoder().encode(JSON.stringify(profile)).length>100000)throw Error('Reduce image size to fit the profile size limit.')
- const artwork=[profile.header,profile.icon].filter(Boolean).map(a=>'<img width="160" alt="Final crop" src="'+a+'">').join(' ')
- alertBox('<h3>'+esc(profile.name)+'</h3>'+artwork+'<p>'+esc(profile.description)+'</p><small>'+esc(profile.website)+'<br>'+esc(profile.social)+'<br>SHA256 '+id+'</small><p>One permanent memo on '+network+'. '+(mirror?'Public Arweave copy requested.':'Registry copy only.')+' Another proposal may open before your transaction finalizes. Network fees are not refundable.</p>'+btn('Connect and check fee','publish'))
+ const files={},fields={},views=[]
+ for(const k of roles){
+  const converted=await convert(k,$('#'+k).files[0])
+  if(!converted)continue
+  files[k]=converted.blob
+  fields[k]=converted.info
+  const url=URL.createObjectURL(files[k])
+  views.push('<div><img width="160" alt="'+k+'" src="'+url+'"><br><small>'+fields[k].width+' × '+fields[k].height+' · '+(fields[k].bytes/1000).toFixed(1)+' KB</small></div>')
+  dlg.addEventListener('close',()=>URL.revokeObjectURL(url),{once:true})
+ }
+ const profile=manifest({mint,round:crypto.randomUUID().replaceAll('-',''),...Object.fromEntries(['name','description','website','social'].map(k=>[k,$('#'+k).value])),...fields})
+ const id=await digest(profile),bytes=sizes(profile).reduce((a,b)=>a+b,0)
+ const artwork=views.join('')
+ alertBox('<h3>'+esc(profile.name)+'</h3>'+artwork+'<p>Full profile · '+(bytes/1000).toFixed(1)+' KB including artwork</p><p>'+esc(profile.description)+'</p><small>'+esc(profile.website)+'<br>'+esc(profile.social)+'<br>SHA256 '+id+'</small><p>Permanent public upload to Arweave. Another proposal may open before yours registers. Network and storage payments are nonrefundable.</p>'+btn('Connect and check fee','publish'))
  on('publish',async()=>{
-  const [w,account]=await wallet(),payload={profile,account,mirror}
-  const {blockhash,id:server,network:chain,fee}=await get('',{...payload,action:'prepare'})
+  const [w,account]=await wallet(),payload={profile,account}
+  const {blockhash,id:server,network:chain,fee,payment}=await get('',{...payload,action:'prepare'})
   if(server!==id||network!==chain||!Number.isSafeInteger(fee)||fee<0)throw Error('Manifest or network mismatch')
-  const tx=new Transaction({feePayer:new PublicKey(account),recentBlockhash:blockhash}).add(new TransactionInstruction({keys:[],programId:new PublicKey('MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr'),data:Buffer.from('OTR:2:CLAIM:'+mint+':'+id+(mirror?':AR':''))}))
-  alertBox('<h3>One memo · '+network+'</h3><p>Estimated fee '+(fee/1e9)+' SOL. Reject transfers, delegation or an extra instruction.</p><small>'+esc(account)+'<br>Mint '+esc(mint)+'<br>SHA256 '+id+'</small>'+btn('Sign and publish','sendMemo'))
+  const tx=transaction(account,blockhash,memoText(mint,id,true),payment,network)
+  const sol=n=>(n/1e9).toFixed(9).replace(/0+$/,'').replace(/\.$/,'')+' SOL'
+  const cost=payment?.lamports||0
+  const details=payment?'<p>One transfer to Turbo and two memos. Verify the storage recipient and amount. Reject any additional instructions.</p><small>Turbo '+esc(payment.recipient)+'<br>Storage credit account '+esc(payment.destination)+'</small>':'<p>One memo only. Reject transfers or any extra instruction.</p>'
+  alertBox('<h3>One transaction · '+network+'</h3><p>Arweave storage ('+bytes.toLocaleString('en-US')+' bytes) · '+(cost?sol(cost):'Free')+'<br>OTR listing fee · 0 SOL<br>Solana network fee · '+sol(fee)+'<br><strong>Total · '+sol(cost+fee)+'</strong></p>'+details+'<small>'+esc(account)+'<br>Mint '+esc(mint)+'<br>SHA256 '+id+'</small><p>Payment and upload are separate steps. If the upload stalls, resume with your receipt.</p>'+btn('Sign and publish','sendMemo'))
   on('sendMemo',async()=>{
-   const result=await w.signAndSendTransaction(tx)
-   const body={...payload,action:'publish',tx:result.signature||result}
+   if(Object.keys(files).length)await saveArt(id,files)
+   let result
+   try{result=await w.signAndSendTransaction(tx)}
+   catch(e){if(Object.keys(files).length)await clearArt(id).catch(()=>{});throw e}
+   const body={...payload,payment,action:'publish',tx:result.signature||result}
    try{localStorage.setItem(storageKey(mint),JSON.stringify(body))}catch{}
    dlg.close()
    await recover(body)
@@ -164,7 +170,8 @@ async function claim(id){
  const tools=open?routes(id)+btn('Withdraw vote or flag','withdraw','light'):''
  const canFlag=open||r.status==='active'
  if(await digest(p)!==id)throw Error('Proposal hash mismatch')
- app.innerHTML=page('Untrusted submission / '+esc(r.status),esc(p.name),'<small>'+esc(p.mint)+'</small><div class="box">'+(p.header?'<img alt="Submitted banner" src="'+p.header+'">':'')+(p.icon?'<img alt="Submitted logo" width="72" src="'+p.icon+'">':'')+'<p>'+esc(p.description)+'</p><small>Proposed destinations · Treat as untrusted<br>'+esc(p.website)+'<br>'+esc(p.social)+'</small></div><div class="num">'+r.verified+' / 10</div><p>Independent groups (estimated) · '+r.signatures+' raw endorsements · '+r.prior+' / 5 prior groups · '+r.reports+' / 3 prior groups reporting</p>'+countdown+picker()+tools+'<div class="actions">'+(canFlag?btn('Flag','flag','light'):'')+btn('Share','share','light')+'</div><p>Messages and wallet addresses are public. Flagging replaces your vote. Three prior groups can quarantine the profile. Approval locks voting.</p><div class="actions">'+link('/api/registry?id='+id,'Evidence ↗')+link('#registry/'+p.mint,'History')+'</div>')
+ const src=k=>p[k]?.sha256?'/api/registry?id='+id+'&image='+k+'&preview=1&original=1':p[k]
+ app.innerHTML=page('Untrusted submission / '+esc(r.status),esc(p.name),'<small>'+esc(p.mint)+'</small><div class="box">'+(p.header?'<img alt="Submitted banner" src="'+src('header')+'">':'')+(p.icon?'<img alt="Submitted logo" width="72" src="'+src('icon')+'">':'')+'<p>'+esc(p.description)+'</p><small>Proposed destinations · Treat as untrusted<br>'+esc(p.website)+'<br>'+esc(p.social)+'</small></div><div class="num">'+r.verified+' / 10</div><p>Estimated holder groups · '+r.signatures+' raw endorsements · '+r.prior+' / 5 prior groups · '+r.reports+' / 3 prior groups reporting</p>'+countdown+picker()+tools+'<div class="actions">'+(canFlag?btn('Flag','flag','light'):'')+btn('Share','share','light')+'</div><p>Messages and wallet addresses are public. Flagging replaces your vote. Three prior groups can quarantine the profile. Approval locks voting.</p><div class="actions">'+link('/api/registry?id='+id,'Evidence ↗')+link('#registry/'+p.mint,'History')+'</div>')
  if(r.network!==network)throw Error('Network changed. Reload.')
  if(r.clusters.length){
   $('.num').insertAdjacentHTML('beforebegin','<details><summary>How these votes count</summary><p>Groups are estimates based on on-chain activity. Missing history can reduce the prior count.</p>'+r.clusters.map((g,i)=>'<p>Group '+(i+1)+' · '+(g.flag?'Report':g.support?'Support':'Flag')+(g.prior?' · Prior':'')+'<br><small>'+g.accounts.map(esc).join('<br>')+'</small></p>').join('')+'</details>')
@@ -189,7 +196,7 @@ async function claim(id){
   show()
  }
  const ar=r.archive||{state:'off'}
- const proof=ar.state==='accepted'?'<a class="text" rel="noreferrer" href="https://arweave.net/'+esc(ar.id)+'">View archived manifest ↗</a> · Turbo accepted, settlement pending':({off:'No Arweave copy requested',requested:'Receipt pending or unavailable',quota:'Free tier unavailable · registry copy only',unconfirmed:'Archive unconfirmed · registry copy retained'}[ar.state])
+ const proof=ar.state==='accepted'?'<a class="text" rel="noreferrer" href="https://arweave.net/'+esc(ar.id)+'">View profile on Arweave ↗</a> · Turbo accepted · final settlement unverified':'Legacy proposal · no confirmed Arweave receipt'
  if(open){
   const voter=$('#endorse')
   voter.insertAdjacentHTML('afterend','<small>One current positive balance required. A valid signature may be grouped with other votes. The newest ballot replaces your earlier one.</small>')
@@ -222,7 +229,7 @@ function route(){
  if(k==='roadmap')return app.innerHTML=page('Open Token Registry','What comes next?',roadmap)
  if(k==='proposal')return app.innerHTML=page('Voting rules','One mint. One vote.',steps+'<article><h3>How it works</h3><p>Three groups make an update pending. Ten groups must endorse it, including five that held before the memo. If quorum arrives early, the update waits until minute 15. Late votes count for up to 24 hours. No reviewer signs off.</p><p>OTR estimates groups from shared transactions, token transfers and closely timed wallet activity. This can miss links or group unrelated traders. Three independent prior groups reporting bad links quarantine the update.</p><p>A new vote leaves the last approved profile in place. This pilot collects signatures on one relay. Anyone can replay them.</p>'+link('#roadmap','Roadmap ↗')+'</article>')
  if(k==='api')return app.innerHTML=page('Terminal integration','Index approved links.','<p>Poll the latest snapshot. Replace cached records on success only. Recent updates cover 24 hours. The CTO feed includes claimDate. Use the status API to surface pending counts without links. Treat raw profiles as untrusted.</p>'+['/token-profiles/latest/v1','/token-profiles/recent-updates/v1','/community-takeovers/latest/v1','/api/registry','/v1/events'].map(s=>'<a href="'+s+'"><pre>GET '+s+'</pre></a>').join('')+'<p>Replay per mint using the last seq. On approved, replaced or quarantined, refresh the snapshot.</p><pre>GET /v1/events?mint={mint}&amp;after={seq}</pre><pre>GET /v1/solana/{mint}</pre>')
- if(k==='source')return app.innerHTML=page('Apache 2.0 / v0.4','Open by design.','<p>Review the rules, implementation and tests. This pilot has no automatic creator privileges. Wallet grouping uses public heuristics. <a class="text" href="https://github.com/Wayakart/OTR">View Wayakart/OTR on GitHub ↗</a></p>'+['README.md','SECURITY.md','indexer.mjs','devnet-test.mjs','protocol.mjs','archive.mjs','pump.mjs','chain.mjs','store.mjs','replay.mjs','api/registry.js','api/settle.js','client.mjs','test.mjs','public/index.html','public/style.css','build.mjs','buffer.mjs','vercel.json','package.json','LICENSE'].map(f=>'<a class="item" href="/source/'+f.replace('/','-')+'.txt">'+f+' ↗</a>').join(''))
+ if(k==='source')return app.innerHTML=page('Apache 2.0 / v0.4','Open by design.','<p>Review the rules, implementation and tests. This pilot has no automatic creator privileges. Wallet grouping uses public heuristics. <a class="text" href="https://github.com/Wayakart/OTR">View Wayakart/OTR on GitHub ↗</a></p>'+['README.md','SECURITY.md','indexer.mjs','devnet-test.mjs','protocol.mjs','archive.mjs','payment.mjs','media.mjs','media-store.mjs','editor-media.mjs','pump.mjs','chain.mjs','store.mjs','replay.mjs','api/registry.js','api/settle.js','client.mjs','test.mjs','public/index.html','public/style.css','build.mjs','buffer.mjs','vercel.json','package.json','LICENSE'].map(f=>'<a class="item" href="/source/'+f.replace('/','-')+'.txt">'+f+' ↗</a>').join(''))
  home()
  }).catch(e=>alertBox('<h3>Couldn’t load this record</h3><p>'+esc(e.message)+'</p>'+link('#home','Home')))
 }

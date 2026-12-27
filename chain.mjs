@@ -1,8 +1,9 @@
-import {PublicKey,Transaction,TransactionInstruction} from '@solana/web3.js'
+import {transaction,memo,memoText} from './payment.mjs'
+export {memo,memoText}
+import {PublicKey} from '@solana/web3.js'
 import bs58 from 'bs58'
 import nacl from 'tweetnacl'
 import {message} from './protocol.mjs'
-export const memo='MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr'
 export const network=process.env.OTR_NETWORK==='mainnet'?'mainnet':'devnet'
 export function demand(ok,msg){if(!ok)throw Object.assign(Error(msg),{public:true})}
 export function address(m){demand(typeof m==='string'&&new PublicKey(m).toBase58()===m,'Invalid address');return m}
@@ -32,10 +33,9 @@ export function verify(e,domain,now){
  demand(['endorse','withdraw','flag'].includes(e.action)&&e.domain===domain&&e.network===network&&Number.isSafeInteger(e.time)&&Math.abs(now-e.time)<300000,'Invalid or expired action')
  demand(nacl.sign.detached.verify(Buffer.from(message(e)),bs58.decode(e.signature),new PublicKey(e.account).toBytes()),'Invalid signature')
 }
-export const memoText=(mint,id,mirror)=>'OTR:2:CLAIM:'+mint+':'+id+(mirror?':AR':'')
-export async function prepare(account,text,call=rpc){
+export async function prepare(account,text,call=rpc,payment=null){
  const blockhash=(await call('getLatestBlockhash',{commitment:'confirmed'})).value.blockhash
- const tx=new Transaction({feePayer:new PublicKey(account),recentBlockhash:blockhash}).add(new TransactionInstruction({programId:new PublicKey(memo),keys:[],data:Buffer.from(text)}))
+ const tx=transaction(account,blockhash,text,payment,network)
  const raw=tx.serialize({requireAllSignatures:false}).toString('base64')
  const sim=await call('simulateTransaction',raw,{encoding:'base64',commitment:'confirmed'})
  demand(!sim.value.err,'Simulation failed. Check fee balance.')
@@ -43,12 +43,19 @@ export async function prepare(account,text,call=rpc){
  demand(Number.isSafeInteger(fee),'Fee unavailable')
  return {blockhash,fee}
 }
-export async function receipt(sig,account,text,call=rpc){
+export async function receipt(sig,account,text,call=rpc,payment=null){
  demand(typeof sig==='string'&&bs58.decode(sig).length===64,'Invalid receipt')
  const tx=await call('getTransaction',sig,{encoding:'json',...finalized,maxSupportedTransactionVersion:0})
  demand(tx,'Waiting for finality')
- const msg=tx.transaction.message,i=msg.instructions[0]
- demand(!tx.meta.err&&msg.accountKeys[0]===account&&msg.instructions.length===1&&msg.accountKeys[i.programIdIndex]===memo&&i.accounts.length===0&&Buffer.from(bs58.decode(i.data)).toString()===text,'Invalid memo')
+ const msg=tx.transaction.message
+ const expected=transaction(account,msg.recentBlockhash,text,payment,network).instructions
+ demand(!tx.meta.err&&msg.accountKeys[0]===account&&msg.instructions.length===expected.length&&
+  expected.every((ix,j)=>{
+   const i=msg.instructions[j]
+   return msg.accountKeys[i.programIdIndex]===ix.programId.toBase58()&&i.accounts.length===ix.keys.length&&
+    ix.keys.every((key,k)=>key.pubkey.toBase58()===msg.accountKeys[i.accounts[k]])&&
+    bs58.encode(ix.data)===i.data
+  }),'Invalid memo or storage payment')
  return tx.slot
 }
 const details=(sig,call)=>call('getTransaction',sig,{...parsed,maxSupportedTransactionVersion:0})

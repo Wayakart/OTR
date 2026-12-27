@@ -45,7 +45,7 @@ export async function verifyChain(record,domain,source=rpc){
   }
   return cache.get(key)
  }
- const slot=await receipt(record.tx,record.account,memoText(record.mint,record.id,record.mirror),call)
+ const slot=await receipt(record.tx,record.account,memoText(record.mint,record.id,record.mirror),call,record.payment)
  assert.equal(slot,record.slot)
  const latest=new Map()
  for(const e of record.evidence){
@@ -80,7 +80,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  const result=replay(record,domain)
  if(option==='--chain')await verifyChain(record,domain)
  if(option==='--memo'){
-  const slot=await receipt(record.tx,record.account,memoText(record.mint,record.id,record.mirror))
+  const slot=await receipt(record.tx,record.account,memoText(record.mint,record.id,record.mirror),rpc,record.payment)
   assert.equal(slot,record.slot)
  }
  console.log(JSON.stringify({network,checkedChain:option==='--chain',checkedMemo:['--memo','--chain'].includes(option),...result},null,2))

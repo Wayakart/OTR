@@ -1,9 +1,11 @@
-import {archive,archiveLimit,turboClient} from '../archive.mjs'
+import {part,prepareMedia,serve} from '../media-store.mjs'
+import {roles,sizes} from '../media.mjs'
+import {ensureArchive,archiveLimit,quote} from '../archive.mjs'
 import {checkCallouts} from '../pump.mjs'
 import {createHash} from 'node:crypto'
 import {manifest,status,tally,begin,admit,finalize,isOpen,refresh} from '../protocol.mjs'
 import {address,demand,verify,holder,balances,prepare,receipt,network,checkMint,memoText,rpc} from '../chain.mjs'
-import {storage,update} from '../store.mjs'
+import {storage,update,ballotWriter} from '../store.mjs'
 const hash=p=>createHash('sha256').update(JSON.stringify(p)).digest('hex')
 const validId=id=>demand(typeof id==='string'&&/^[a-f0-9]{64}$/.test(id),'Invalid profile ID')
 const profileKey=id=>'profiles/'+id
@@ -41,7 +43,8 @@ async function enqueue(c,now){
  const {send}=await import('@vercel/queue')
  await scheduleRound(c,now,send)
 }
-export function createHandler({open=storage,now=Date.now,call=rpc,schedule=enqueue}={}){
+export function createHandler({open=storage,now=Date.now,call=rpc,schedule=enqueue,storeProfile=ensureArchive,price=quote}={}){
+ const writeBallot=ballotWriter()
  return async function handler(req,res){
  res.setHeader('Cache-Control','no-store')
  const send=x=>res.status(200).json(x)
@@ -60,12 +63,13 @@ export function createHandler({open=storage,now=Date.now,call=rpc,schedule=enque
    const c=db.claims.find(c=>c.id===q.id)
    demand(c,'Unregistered proposal')
    if(q.image){
-    demand(db.active===c.id&&['icon','header'].includes(q.image)&&p[q.image],'Image unavailable')
+    demand((db.active===c.id||q.preview==='1')&&roles.includes(q.image)&&p[q.image],'Image unavailable')
+    if(p[q.image].sha256)return await serve(store,res,c.id,q.image,p[q.image],q.original==='1')
     res.setHeader('Content-Type','image/webp')
     return res.status(200).send(Buffer.from(p[q.image].split(',')[1],'base64'))
    }
    if(q.pump==='1')return send(await checkCallouts(c,process.env.PUMP_API_KEY))
-   const ar=c.mirror?(await store.read('archives/'+c.id))?.data||{state:'requested'}:{state:'off'}
+   const ar=c.archive||(c.mirror?(await store.read('archives/'+c.id))?.data||{state:'requested'}:{state:'off'})
    const {ballots,history,...meta}=c
    return send({...meta,...status(c),network,profile:p,archive:ar,pumpConfigured:!!process.env.PUMP_API_KEY,evidence:history,clusters:tally(c).clusters})
   }
@@ -84,15 +88,16 @@ export function createHandler({open=storage,now=Date.now,call=rpc,schedule=enque
     const p=await profile(store,c.id),url='https://'+domain
     const image=k=>p[k]?url+'/api/registry?id='+c.id+'&image='+k:null
     const date=new Date(c.approvedAt).toISOString()
-    return {url:url+'/#claim/'+c.id,chainId:'solana',tokenAddress:c.mint,icon:image('icon'),header:image('header'),description:p.description,revision:c.id,updatedAt:date,...(q.feed==='cto'?{claimDate:date}:{}),links:[...(p.social?[{type:'twitter',url:p.social}]:[]),...(p.website?[{label:'Website',url:p.website}]:[])]}
+    return {url:url+'/#claim/'+c.id,chainId:'solana',tokenAddress:c.mint,icon:image('icon'),header:image('header'),...Object.fromEntries(roles.filter(k=>p[k]?.motion).map(k=>[k+'Animated',image(k)+'&original=1'])),artworkIds:Object.fromEntries(Object.entries(c.archive?.media||{}).map(([k,v])=>[k,v.id])),description:p.description,revision:c.id,arweaveId:c.archive?.id,updatedAt:date,...(q.feed==='cto'?{claimDate:date}:{}),links:[...(p.social?[{type:'twitter',url:p.social}]:[]),...(p.website?[{label:'Website',url:p.website}]:[])]}
    }))
   }
   return send(all.flatMap(db=>db.claims.map(status)).sort((a,b)=>b.at-a.at))
  }
  demand(req.method==='POST'&&req.headers.origin==='https://'+domain&&req.headers['content-type']==='application/json','Use the same origin')
  const b=req.body,account=address(b.account)
- if(b.action==='prepare'||b.action==='publish'){
-  const p=manifest(b.profile),{mint}=p,id=hash(p),mirror=b.mirror===true
+ if(['prepare','part','publish'].includes(b.action)){
+  const p=manifest(b.profile),{mint}=p,id=hash(p),mirror=true
+  demand(roles.every(k=>!p[k]||p[k].sha256),'Use separate artwork uploads')
   demand(Buffer.byteLength(JSON.stringify(p))<=archiveLimit,'Reduce artwork size')
   await checkMint(mint,call)
   const text=memoText(mint,id,mirror)
@@ -100,9 +105,25 @@ export function createHandler({open=storage,now=Date.now,call=rpc,schedule=enque
    const db=await snapshot(store,mint,now,call)
    demand(!isOpen(db.claims.at(-1)),'A vote is already open for this mint')
    demand(!db.claims.some(c=>c.id===id),'Already published')
-   return send({id,network,...await prepare(account,text,call)})
+   let payment
+   try{payment=await price(store,id,sizes(p))}
+   catch(e){if(e.public)throw e;demand(false,'Could not get an Arweave quote. No transaction sent. Try again.')}
+   return send({id,network,payment,...await prepare(account,text,call,payment)})
   }
-  const slot=await receipt(b.tx,account,text,call)
+  const payment=b.payment??null
+  const slot=await receipt(b.tx,account,text,call,payment)
+  const current=await snapshot(store,mint,now,call)
+  if(current.claims.some(c=>c.id===id&&c.tx===b.tx))return send({ok:true,id})
+  demand(!isOpen(current.claims.at(-1)),'A vote is already open for this mint')
+  demand(!current.claims.some(c=>c.id===id||c.slot>=slot),'Create a fresh proposal after the previous round')
+  if(b.action==='part'){
+   await part(store,id,p,b)
+   return send({ok:true})
+  }
+  const assets=await prepareMedia(store,id,p)
+  const archive=await storeProfile(store,{mint,id,tx:b.tx,profile:p,payment,assets})
+  demand(Object.keys(assets).every(k=>archive?.media?.[k]?.state==='accepted'),'Missing artwork receipt')
+  demand(archive?.state==='accepted'&&/^[\w-]{43}$/.test(archive.id),'Arweave receipt required before voting')
   let fresh=false
   const db=await update(store,mint,async db=>{
    fresh=false
@@ -111,18 +132,13 @@ export function createHandler({open=storage,now=Date.now,call=rpc,schedule=enque
    demand(!isOpen(db.claims.at(-1)),'A vote is already open for this mint')
    demand(!db.claims.some(c=>c.id===id||c.slot>=slot),'Create a fresh proposal after the previous round')
    if(!await store.save(profileKey(id),p))await profile(store,id)
-   begin(db,{mint,id,tx:b.tx,slot,account,at:now(),mirror})
+   begin(db,{mint,id,tx:b.tx,slot,account,at:now(),mirror,archive,payment:payment&&{recipient:payment.recipient,lamports:payment.lamports,destination:payment.destination}})
    fresh=true
    return true
   })
   if(fresh){
    try{await schedule(db.claims.at(-1),now)}
    catch{console.error('OTR scheduling failed. Read-triggered checks remain enabled.',mint)}
-  }
-  if(mirror&&fresh){
-   let result
-   try{result=await archive({...db.claims.at(-1),profile:p},await turboClient(store))}catch{result={state:'unconfirmed'}}
-   try{await store.save('archives/'+id,result)}catch{}
   }
   return send({ok:true,id})
  }
@@ -138,19 +154,21 @@ export function createHandler({open=storage,now=Date.now,call=rpc,schedule=enque
  demand(isOpen(original)||original.closed==='active'&&action==='flag','Voting has closed')
  if(action!=='withdraw')e.proof=await holder(account,original,call)
  let closed=false
- const db=await update(store,mint,async db=>{
+ const db=await writeBallot(store,mint,async db=>{
   closed=false
   const c=db.claims.find(c=>c.id===id)
   if(c.ballots[account]?.signature===signature)return false
   const at=now()
-  verify(e,domain,at)
+  try{verify(e,domain,at)}catch(err){err.ballotRejection=true;throw err}
   await settle(db,at,call)
   if(!isOpen(c)&&!(db.active===id&&action==='flag')){closed=true;return false}
   const old=c.ballots[account]
-  demand(!old||time>old.time,'Stale vote')
+  try{
+   demand(!old||time>old.time,'Stale vote')
   demand(!old||old.action!==action||old.invalid,'Already recorded')
   demand(action!=='withdraw'||old&&old.action!=='withdraw','No ballot to withdraw')
   if(old&&action!=='withdraw'&&old.action==='withdraw')demand(at-old.at>=10000,'Wait ten seconds before signing again')
+  }catch(err){err.ballotRejection=true;throw err}
   admit(db,c,{...e,at})
   if(isOpen(c)&&c.ready&&at>=c.ready)await settle(db,at,call)
   return true

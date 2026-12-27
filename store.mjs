@@ -42,3 +42,37 @@ export async function update(store,mint,fn){
  }
  throw Object.assign(Error('Concurrent votes. Retry your signed request.'),{public:true,conflict:true})
 }
+
+// One in-flight ballot write per mint per handler. Vercel may run many
+// handlers, so the Blob ETag check is still required on every commit.
+export function ballotWriter(){
+ const queues=new Map()
+ async function drain(mint,pending){
+  while(pending.length){
+   const batch=pending.splice(0,64)
+   try{
+    const db=await update(batch[0].store,mint,async db=>{
+     let changed=false
+     for(const item of batch){
+      // Validate each operation again on every conditional write retry.
+      // Only pre-mutation ballot rejections are recoverable within a batch.
+      item.error=null
+      try{if(await item.apply(db))changed=true}
+      catch(e){if(!e.ballotRejection)throw e;item.error=e}
+     }
+     return changed
+    })
+    for(const item of batch)item.error?item.reject(item.error):item.resolve(db)
+   }catch(e){for(const item of batch)item.reject(e)}
+  }
+  queues.delete(mint)
+ }
+ return (store,mint,apply)=>new Promise((resolve,reject)=>{
+  const item={store,apply,resolve,reject}
+  const pending=queues.get(mint)
+  if(pending){pending.push(item);return}
+  const queue=[item]
+  queues.set(mint,queue)
+  setTimeout(()=>drain(mint,queue),15)
+ })
+}

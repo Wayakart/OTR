@@ -40,10 +40,10 @@
   ],
   "functions": {
     "api/registry.js": {
-      "maxDuration": 60
+      "maxDuration": 110
     },
     "api/settle.js": {
-      "maxDuration": 60,
+      "maxDuration": 110,
       "experimentalTriggers": [
         {
           "type": "queue/v2beta",

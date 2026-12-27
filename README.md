@@ -4,7 +4,7 @@ An open Solana voting proposal by Wayak. One open profile update per mint. No pr
 
 ## What holders do
 
-1. Look up a mint. Anyone can propose a profile when no vote is open. Review the final crops, links, account, estimated fee and network. Publish one Solana Memo. If the tab closes after the wallet returns the receipt, revisit the editor in the same browser to resume indexing. The client attempts to save the public receipt and manifest in local storage.
+1. Look up a mint. Anyone can propose a profile when no vote is open. Review the final crops, links, storage price, wallet, network fee and total. The profile is public even if the vote fails. Voting requires both a finalized Solana memo and an upload receipt for Arweave. If the tab closes after the wallet returns the receipt, revisit the editor in the same browser to resume indexing. The client attempts to save the public receipt and manifest in local storage.
 2. Read the proposed destinations as untrusted text. Endorse, flag or withdraw using a signed message. A current positive token balance is required for support and reports. Withdrawal remains available during the vote even after selling. Flagging replaces that wallet’s support. Fee-sharing recipients and creators receive no special privileges.
 3. Three estimated independent groups make a claim pending. Ten groups, including five that held before the memo slot, qualify. Publication requires 15 minutes from registration and current quorum. A qualifying vote after minute 15 triggers the final check in the same request. Late votes count. An unqualified round expires after 24 hours. A ready time beyond expiry is too late. A new round gets a fresh random identifier, even with identical profile content.
 4. A delayed Vercel Queue job checks the mint at minute 15 and again at expiry. Any read or signed action also runs due checks, including a late qualifying ballot. The open page polls every 15 seconds. Queue delivery and RPC can be delayed. If scheduling fails, the next poll still settles the round. A lost balance removes the affected ballot. An RPC failure cannot authorize an update. Only an approved replacement supersedes a live profile.
@@ -14,15 +14,30 @@ These are test parameters. The 24-hour deadline, three-group quarantine and wall
 
 ## Evidence and limits
 
-The browser and server normalize a profile including its 128-bit round nonce. The exact memo is OTR:2:CLAIM:<mint>:<sha256> with optional :AR. The digest commits to JSON field order and UTF-8 bytes. The server checks finalized transaction success, fee payer, memo program, exact payload and a single instruction without instruction accounts. A memo is a commitment, not storage for the whole document.
+The browser and server normalize a profile including its 128-bit round nonce. New proposals require the exact memo `OTR:2:CLAIM:<mint>:<sha256>:AR`. The digest commits to JSON field order and UTF-8 bytes. Older records remain replayable. A memo commits to a profile and does not contain its artwork.
 
 [chain.mjs](chain.mjs) selects the first positive token account in public key order. It checks up to 64 recent signatures for the token account and wallet at a finalized observation slot. The latest successful pre-memo entry must show a positive post-transaction balance owned by the signer to count as prior. Same-slot purchases do not count as prior. A truncated history can omit older holders. At approval the original token account must still belong to the voter and have a positive balance.
 
 [protocol.mjs](protocol.mjs) groups current ballots transitively by shared observed token transaction, shared token account, observed direct token transfer between voters, shared fee payer within eight slots or shared SOL funding source within 32 slots of one another’s observed token activity. The oldest successful entry in the window is a sample, not a complete acquisition history. The algorithm checks direct system funding in the sampled wallet transaction. A shared exchange alone is insufficient. Unrelated users of the same service may still be grouped. Separate funding paths or incomplete history can miss common control. This is a public heuristic, not proof of personhood. No paid data vendor is required.
 
-The collector uses private Vercel Blob with separate per-mint state and content-addressed profiles. Conditional writes retry concurrent updates. Profiles are limited to 100,000 UTF-8 bytes. No registry-wide JSON size ceiling. Each mint still rewrites its own state. Full snapshots enumerate mints. High-volume growth, provider throttling, hosting quotas, response-size limits and concurrent writes are operational risks. No guarantee of unlimited free hosting.
+The collector uses private Vercel Blob with separate per-mint state and content-addressed profiles. Conditional writes retry concurrent updates. Metadata alone is limited to 100,000 UTF-8 bytes. No registry-wide JSON size ceiling. Each mint still rewrites its own state. Full snapshots enumerate mints. High-volume growth, provider throttling, hosting quotas, response-size limits and concurrent writes are operational risks. No guarantee of unlimited free hosting.
 
-An optional unfunded Turbo signer requests an Arweave copy of the profile only, separately after the memo finalizes. Its free allowance is conditional. A receipt is not proof of settlement. Unapproved submissions can be publicly accessible forever. No production archive settlement test has been completed.
+Every new proposal requires an Arweave upload of the exact normalized profile with signed media descriptors and a separate upload for each image. A failed upload never opens a vote. The 15-minute clock starts at registration. Approved feeds expose `arweaveId`. Retrieve the JSON at `https://arweave.net/<arweaveId>` and compare SHA-256 of the raw bytes to `revision` before trusting any content. A receipt does not establish final Arweave settlement. Ballot collection and approval evidence remain on the relay. The profile alone cannot reconstruct the approved index.
+
+## Proposal costs
+
+| Artwork | Static WebP output | GIF or animated WebP input |
+| --- | --- | --- |
+| Logo | 1000 × 1000, 1 MB | Square up to 512 × 512, 3 MB |
+| Banner | 2048 × 683, 2 MB | 3:1 up to 1500 × 500, 5 MB |
+
+For stills, choose JPEG, PNG or WebP up to 10 MB. The editor center-crops and compresses locally. Animations retain their original bytes. The browser saves artwork in IndexedDB before signing, then sends digest-checked chunks after the memo finalizes. Keep the same browser and origin for recovery. The relay caches chunks, validates media with Sharp and produces first-frame stills. Accepted files have separate receipts so an interrupted upload can resume.
+
+Use `icon` and `header` for stills. Motion-capable terminals may use `iconAnimated` and `headerAnimated` when present. `artworkIds` maps each role to its original Arweave item. Verify the file against the corresponding profile SHA-256 before rendering. The hash in the profile precedes upload, so the receipt IDs come from the relay. To locate candidates independently, search Arweave for the tags OTR-Digest (revision), OTR-Role (icon or header) and Solana-Receipt (proposal signature). Verify bytes, never trust tags alone. A preview can contain unapproved artwork. Only the approved feed is suitable for terminals.
+
+Mainnet requests a separate SOL quote from Turbo for each file and the JSON profile, then sums them. OTR adds no margin. For a positive quote the proposer pays Turbo in the same transaction as the proposal memo. The transfer goes to the pinned Turbo address checked against /v1/info. A second memo directs upload credits to a proposal-specific signer. Quotes above 0.001 SOL stop before signing. A confirmed zero quote needs only the proposal memo. Devnet supports zero-cost uploads only.
+
+The Solana payment and Arweave upload are separate operations. Voting waits for the finalized transaction, matching paid credit when required, and Turbo acceptance. Retry a stalled upload with the same signed receipt. Neither registration nor refunds are guaranteed. The paid mainnet flow requires live verification before launch.
 
 ## For terminals
 

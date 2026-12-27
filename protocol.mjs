@@ -1,11 +1,12 @@
+import {descriptor} from './media.mjs'
 export function message({action,mint,id,account,time,domain,network='mainnet'}) {
  return ['Open Token Registry v2',domain,'Solana '+network,'Action '+action,'Mint '+mint,'Proposal SHA256 '+id,'Account '+account,'Issued '+new Date(time).toISOString(),'Submit within five minutes. No spending permission.'].join('\n')
 }
 export function manifest(p){
  const clean=(x,n)=>{if(typeof x!=='string'||x.length>n||/[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/.test(x))throw Error('Invalid field');return x.trim()}
  const url=x=>{if(!x)return '';const u=new URL(clean(x,220));if(u.protocol!=='https:'||u.username||u.password||u.port||u.hash||!u.hostname.includes('.')||u.hostname.includes(':')||/^[0-9.]+$/.test(u.hostname)||u.hostname.endsWith('.local')||u.hostname.endsWith('.localhost')||u.hostname.includes('xn--'))throw Error('Use HTTPS without credentials');return u.href}
- const asset=x=>{if(!x)return '';if(typeof x!=='string'||x.length>142000||!/^data:image\/webp;base64,UklGR[A-Za-z0-9+/=]+$/.test(x))throw Error('Invalid WebP');return x}
- const data={mint:clean(p.mint,44),name:clean(p.name,48),description:clean(p.description,360),website:url(p.website),social:url(p.social),icon:asset(p.icon),header:asset(p.header)}
+ const asset=(x,k)=>{if(!x)return '';if(typeof x==='object')return descriptor(k,x);if(typeof x!=='string'||x.length>142000||!/^data:image\/webp;base64,UklGR[A-Za-z0-9+/=]+$/.test(x))throw Error('Invalid WebP');return x}
+ const data={mint:clean(p.mint,44),name:clean(p.name,48),description:clean(p.description,360),website:url(p.website),social:url(p.social),icon:asset(p.icon,'icon'),header:asset(p.header,'header')}
  if(!data.name||!data.description||!data.social&&!data.website)throw Error('Add a name, description and HTTPS link')
  if(data.social&&!['x.com','www.x.com'].includes(new URL(data.social).hostname))throw Error('Use an x.com URL')
  if(!/^[a-f0-9]{32}$/.test(p.round))throw Error('Invalid round')
