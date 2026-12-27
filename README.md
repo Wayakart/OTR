@@ -1,6 +1,6 @@
 # Open Token Registry · 0.4
 
-An open Solana voting proposal by Wayak. One open profile update per mint. No protocol token, listing charge or on-chain endorsements. Network defaults to **devnet**. This branch is a test candidate.
+An open Solana voting proposal by Wayak. One open profile update per mint. No protocol token, listing charge or on-chain endorsements. The [production pilot](https://open-token-registry.vercel.app/) defaults to **mainnet** and uses real SOL. For test tokens use [devnet](https://open-token-registry.vercel.app/?network=devnet#registry) and switch your wallet separately. Arweave submissions can be permanent on either network. Paid uploads and unattended settlement still need end-to-end validation.
 
 ## What holders do
 
@@ -53,6 +53,8 @@ The Solana payment and Arweave upload are separate operations. Voting waits for 
 
 ## For terminals
 
+Unqualified production endpoints serve mainnet. For a test integration append `network=devnet` to each query and keep a separate cache. The sample CLI explicitly requests devnet by default. Set `OTR_NETWORK=mainnet` for mainnet.
+
 - GET /token-profiles/latest/v1 — current approved snapshot, newest approval first.
 - GET /token-profiles/recent-updates/v1 — active revisions approved in the last 24 hours.
 - GET /community-takeovers/latest/v1 — current community profiles with UTC claimDate.
@@ -62,7 +64,7 @@ The Solana payment and Arweave upload are separate operations. Voting waits for 
 
 Use the example indexer from a terminal with Node 22 or later and dependencies installed. Pass a trusted origin and a private output directory. Never serve its untrusted subdirectory. The example checks signed evidence, keeps the previous state on failed reads and persists its per-mint cursor. Run again to update. Add --chain for historical RPC verification. The returned image feed URLs only serve the current approved revision.
 
-    node indexer.mjs https://YOUR-DEPLOYMENT MINT ./private-mirror --chain
+    OTR_NETWORK=mainnet node indexer.mjs https://YOUR-DEPLOYMENT MINT ./private-mirror --chain
     node replay.mjs devnet-bundle.json qa.otr.test --chain
     node replay.mjs devnet-flow.json localhost
 
