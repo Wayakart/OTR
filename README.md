@@ -20,7 +20,19 @@ The browser and server normalize a profile including its 128-bit round nonce. Ne
 
 [protocol.mjs](protocol.mjs) groups current ballots transitively by shared observed token transaction, shared token account, observed direct token transfer between voters, shared fee payer within eight slots or shared SOL funding source within 32 slots of one another’s observed token activity. The oldest successful entry in the window is a sample, not a complete acquisition history. The algorithm checks direct system funding in the sampled wallet transaction. A shared exchange alone is insufficient. Unrelated users of the same service may still be grouped. Separate funding paths or incomplete history can miss common control. This is a public heuristic, not proof of personhood. No paid data vendor is required.
 
-The collector uses private Vercel Blob with separate per-mint state and content-addressed profiles. Conditional writes retry concurrent updates. Metadata alone is limited to 100,000 UTF-8 bytes. No registry-wide JSON size ceiling. Each mint still rewrites its own state. Full snapshots enumerate mints. High-volume growth, provider throttling, hosting quotas, response-size limits and concurrent writes are operational risks. No guarantee of unlimited free hosting.
+The voting relay supports a SQLite Durable Object per Solana network. One transaction applies the mint, wallet and global limits. Profile manifests, ballots, event history and settlement records use versioned writes. Uploads, archive receipts, the storage signer and media caching still use private Blob. Vercel runs the site, RPC verification and delayed settlement. Public approval evidence still relies on the relay. Operating limits apply.
+
+### Pilot admission
+
+Five simultaneous rounds, one per mint and one per proposing wallet. Voting on other proposals is unaffected. GET /api/registry?capacity=1 shows used slots, limit, earliest scheduled release and current backend. Checking a wallet address does not lock a slot. A finalized proposal memo reserves a slot for four minutes during upload. A successful registration holds it until settlement or expiry. A race for the final slot can still cost the network and storage fees. Resume an interrupted submission using its receipt. Multiple wallets can still belong to one person.
+
+### Growth expenses
+
+OTR currently charges $0. If adoption creates real infrastructure costs, a future $1–$5 contribution per proposal could cover RPC, hosting and indexing. Publish the costs first and disclose any charge before signing. Voting stays free. Payment cannot purchase approval, priority or extra votes.
+
+### Durable Object deployment
+
+Deploy only the cloudflare directory using its Wrangler configuration. The service has no custom domain, zone or route binding. Configure a random 32-byte hex secret as OTR_VOTES_SECRET on the Vercel server and pin its SHA-256 digest in the Worker. Set OTR_VOTES_URL to the Worker HTTPS origin without a trailing slash. Keep production and test endpoints separate. The first call imports the legacy mint and profile data in a single transaction. Perform cutover during an idle window with writes drained. Keep the original store for recovery. An outage never causes automated failover to stale Blob records. With no endpoint configured, installations use the transitional Blob backend. Never remove the endpoint after cutover without reconciling subsequent writes.
 
 Every new proposal requires an Arweave upload of the exact normalized profile with signed media descriptors and a separate upload for each image. A failed upload never opens a vote. The 15-minute clock starts at registration. Approved feeds expose `arweaveId`. Retrieve the JSON at `https://arweave.net/<arweaveId>` and compare SHA-256 of the raw bytes to `revision` before trusting any content. A receipt does not establish final Arweave settlement. Ballot collection and approval evidence remain on the relay. The profile alone cannot reconstruct the approved index.
 

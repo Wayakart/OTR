@@ -57,6 +57,7 @@ export function createHandler({open=storage,now=Date.now,call=rpc,schedule=enque
  }
  const store=await open()
  if(req.method==='GET'){
+  if(q.capacity)return send({...await store.capacity(),backend:store.backend})
   if(q.id){
    const p=await profile(store,q.id)
    const db=await snapshot(store,p.mint,now,call)
@@ -105,6 +106,10 @@ export function createHandler({open=storage,now=Date.now,call=rpc,schedule=enque
    const db=await snapshot(store,mint,now,call)
    demand(!isOpen(db.claims.at(-1)),'A vote is already open for this mint')
    demand(!db.claims.some(c=>c.id===id),'Already published')
+   if(store.capacity){
+    const slots=await store.capacity(account,mint,id)
+    demand(slots.used<slots.limit,'All five slots are occupied. Please try later.')
+   }
    let payment
    try{payment=await price(store,id,sizes(p))}
    catch(e){if(e.public)throw e;demand(false,'Could not get an Arweave quote. No transaction sent. Try again.')}
@@ -116,6 +121,7 @@ export function createHandler({open=storage,now=Date.now,call=rpc,schedule=enque
   if(current.claims.some(c=>c.id===id&&c.tx===b.tx))return send({ok:true,id})
   demand(!isOpen(current.claims.at(-1)),'A vote is already open for this mint')
   demand(!current.claims.some(c=>c.id===id||c.slot>=slot),'Create a fresh proposal after the previous round')
+  await store.reserve?.(account,mint,id)
   if(b.action==='part'){
    await part(store,id,p,b)
    return send({ok:true})

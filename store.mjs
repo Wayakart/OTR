@@ -1,3 +1,4 @@
+import {pilotStore,durableStore} from './voting-store.mjs'
 import {network} from './chain.mjs'
 const prefix='otr-v2/'+network+'/'
 export async function storage(){
@@ -28,7 +29,10 @@ export async function storage(){
   }while(cursor)
   return [...names].sort()
  }
- return {read,save,mints,get,put}
+ const blob={read,save,mints,get,put}
+ const url=process.env.OTR_VOTES_URL
+ if(url)return durableStore(blob,url,process.env.OTR_VOTES_SECRET)
+ return pilotStore(blob)
 }
 export async function update(store,mint,fn){
  for(let i=0;i<7;i++){
@@ -44,7 +48,7 @@ export async function update(store,mint,fn){
 }
 
 // One in-flight ballot write per mint per handler. Vercel may run many
-// handlers, so the Blob ETag check is still required on every commit.
+// handlers, so the storage version check is still required on every commit.
 export function ballotWriter(){
  const queues=new Map()
  async function drain(mint,pending){
