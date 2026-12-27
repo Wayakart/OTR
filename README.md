@@ -1,23 +1,71 @@
-# Open Token Registry
-Public proposal v0.3 by Wayak. Apache 2.0. No protocol token or listing charge.
+# Open Token Registry · 0.4
 
-Give communities a way to maintain Solana token links after a developer leaves. This is a pilot. Review and challenge the rules in GitHub Issues. Ask terminals to integrate the status feed first.
+An open Solana voting proposal by Wayak. One open profile update per mint. No protocol token, listing charge or on-chain endorsements. Network defaults to **devnet**. This branch is a test candidate.
 
-## Run
-Use Node 22. Install with npm install, run npm test and npm run build. Use vercel dev with a private Blob store attached (BLOB_READ_WRITE_TOKEN) and a Solana mainnet JSON RPC endpoint (SOLANA_RPC_URL, defaults to the public endpoint which may throttle or block cloud requests). Deploy with the included vercel.json. Limit usage to free tier quotas. Public infrastructure can throttle. No SLA.
+## What holders do
 
-## Records
-The browser normalizes a manifest in protocol.mjs field order, encodes JSON in UTF-8, hashes it with SHA-256 and signs a single Solana Memo instruction OTR:1:CLAIM:<mint>:<lowercase hex digest>. The server checks the finalized receipt. This pilot uses private Vercel Blob as the origin for publicly readable submissions. Fetch /api/registry?id=<hash> to archive the manifest and signed evidence. Back up these files. Memo recovery alone cannot recover artwork. For an opt-in Arweave upload append :AR to the signed memo. After finality, a separate unfunded Turbo signer attempts a public profile upload under the free allowance. A Turbo receipt means accepted, not confirmed settlement. Check the gateway bytes against the on-chain digest. Blob provides the mutable vote index, review inputs and upload receipts. Discovery still requires the receipt to reach this server. Indexing currently needs the submitter to deliver the receipt. No creator fee account gets special privileges.
+1. Look up a mint. Anyone can propose a profile when no vote is open. Review the final crops, links, storage price, wallet, network fee and total. The profile is public even if the vote fails. Voting requires both a finalized Solana memo and an upload receipt for Arweave. If the tab closes after the wallet returns the receipt, revisit the editor in the same browser to resume indexing. The client attempts to save the public receipt and manifest in local storage.
+2. Read the proposed destinations as untrusted text. Endorse, flag or withdraw using a signed message. A current positive token balance is required for support and reports. Withdrawal remains available during the vote even after selling. Flagging replaces that wallet’s support. Fee-sharing recipients and creators receive no special privileges.
+3. Three estimated independent groups make a claim pending. Ten groups, including five that held before the memo slot, qualify. Publication requires 15 minutes from registration and current quorum. A qualifying vote after minute 15 triggers the final check in the same request. Late votes count. An unqualified round expires after 24 hours. A ready time beyond expiry is too late. A new round gets a fresh random identifier, even with identical profile content.
+4. A delayed Vercel Queue job checks the mint at minute 15 and again at expiry. Any read or signed action also runs due checks, including a late qualifying ballot. The open page polls every 15 seconds. Queue delivery and RPC can be delayed. If scheduling fails, the next poll still settles the round. A lost balance removes the affected ballot. An RPC failure cannot authorize an update. Only an approved replacement supersedes a live profile.
+5. Three reporting groups with positive pre-memo evidence quarantine the profile, including after approval. A report from a prior holder suppresses its group’s support during voting. New-holder reports are visible but do not trigger quarantine. A quarantined round closes. Another proposal can start without a maintainer’s approval.
 
-Votes, withdrawals and flags are public signed messages. See SECURITY.md. Current positive balance is checked on endorsement. The latest ballot for a wallet per mint supersedes its previous one. No on-chain votes. Each claim has a ready-to-copy callout and mint-specific Pump link. Optional PUMP_API_KEY enables a best-effort server-side check of recent posts for the proposal code. Never count a social match as a wallet vote or redistribute social data. The provider lookup needs approved credentials and live contract verification. Fomo is planned.
+These are test parameters. The 24-hour deadline, three-group quarantine and wallet-link thresholds require community evaluation. There are no simultaneous rival submissions, manual eligibility labels, reviewer sign-offs or private approval endpoints. The last approved profile stays up during a replacement vote. Quarantine removes the affected version without restoring older links.
 
-## Review
-Reviewers propose public changes to reviews.json keyed by proposal digest. Each record has safeUntil (epoch milliseconds), optional blocked and disputeSince and holders keyed by wallet. Each holder needs group (stable independent group ID across all claims), prior (boolean supported by pre-claim snapshot), validUntil and documented public evidence. Recheck current balances, common funding, timing and independence. Do not treat a common exchange withdrawal as conclusive. Unknown groups get no weight. Do not approve without sufficient evidence. Use a short expiry and recheck when new reports arrive. Maintainer review is a central trust assumption. No automated bundle detection or independent reviewer network yet.
- 
-Three reviewed groups enable pending status. Ten including five prior qualify after 15 minutes and five minutes since quorum. Late votes count. Five groups on each of two proposals trigger contest. Withhold until a documented one-hour dispute and two-thirds majority. Current pilot suppresses contested output. Flag counts are public. Quarantine by marking blocked and redeploying. Review history lives in Git. This is experimental and thresholds need testing.
+## Evidence and limits
 
-## Integration
-GET /api/registry returns all statuses. GET /v1/solana/{mint} filters them. Broadcast only pending or contested counts and identifiers. Raw evidence is untrusted. Only use /token-profiles/latest/v1 for distribution. /token-profiles/recent-updates/v1 and /community-takeovers/latest/v1 are snapshot aliases for this CTO-only pilot. Poll and replace the full set. Never infer payment. Validate and isolate images and links. No pricing data. The pilot is bounded to a 3.5 MB registry and optimistic concurrency. Scale with partitioned storage and independent mirrors before general use.
+The browser and server normalize a profile including its 128-bit round nonce. New proposals require the exact memo `OTR:2:CLAIM:<mint>:<sha256>:AR`. The digest commits to JSON field order and UTF-8 bytes. Older records remain replayable. A memo commits to a profile and does not contain its artwork.
 
-## Devnet pilot test
-[Inspect the finalized memo](https://explorer.solana.com/tx/5tGYa6sBbQ1DmcrgVup3DFD6s6E6eihsnkr3nQqimT9pi6XyXbiuuxMv69q7NdKPAmpFTjVZ9UbpW7p9yrwmCnnJ?cluster=devnet) and [review the test records](devnet-proof.json). An isolated browser test used disposable signing keys, a test wallet adapter, public Solana devnet, and separate Blob records. The browser routed requests to the registry handler configured for devnet. A non-holder failed the balance check, a holder endorsed, flagged and withdrew, and the approved feed remained empty. Extension prompts, mainnet execution, live Pump API access, permanent archive settlement and a full independent community review remain unverified.
+[chain.mjs](chain.mjs) selects the first positive token account in public key order. It checks up to 64 recent signatures for the token account and wallet at a finalized observation slot. The latest successful pre-memo entry must show a positive post-transaction balance owned by the signer to count as prior. Same-slot purchases do not count as prior. A truncated history can omit older holders. At approval the original token account must still belong to the voter and have a positive balance.
+
+[protocol.mjs](protocol.mjs) groups current ballots transitively by shared observed token transaction, shared token account, observed direct token transfer between voters, shared fee payer within eight slots or shared SOL funding source within 32 slots of one another’s observed token activity. The oldest successful entry in the window is a sample, not a complete acquisition history. The algorithm checks direct system funding in the sampled wallet transaction. A shared exchange alone is insufficient. Unrelated users of the same service may still be grouped. Separate funding paths or incomplete history can miss common control. This is a public heuristic, not proof of personhood. No paid data vendor is required.
+
+The collector uses private Vercel Blob with separate per-mint state and content-addressed profiles. Conditional writes retry concurrent updates. Metadata alone is limited to 100,000 UTF-8 bytes. No registry-wide JSON size ceiling. Each mint still rewrites its own state. Full snapshots enumerate mints. High-volume growth, provider throttling, hosting quotas, response-size limits and concurrent writes are operational risks. No guarantee of unlimited free hosting.
+
+Every new proposal requires an Arweave upload of the exact normalized profile with signed media descriptors and a separate upload for each image. A failed upload never opens a vote. The 15-minute clock starts at registration. Approved feeds expose `arweaveId`. Retrieve the JSON at `https://arweave.net/<arweaveId>` and compare SHA-256 of the raw bytes to `revision` before trusting any content. A receipt does not establish final Arweave settlement. Ballot collection and approval evidence remain on the relay. The profile alone cannot reconstruct the approved index.
+
+## Proposal costs
+
+| Artwork | Static WebP output | GIF or animated WebP input |
+| --- | --- | --- |
+| Logo | 1000 × 1000, 1 MB | Square up to 512 × 512, 3 MB |
+| Banner | 2048 × 683, 2 MB | 3:1 up to 1500 × 500, 5 MB |
+
+For stills, choose JPEG, PNG or WebP up to 10 MB. The editor center-crops and compresses locally. Animations retain their original bytes. The browser saves artwork in IndexedDB before signing, then sends digest-checked chunks after the memo finalizes. Keep the same browser and origin for recovery. The relay caches chunks, validates media with Sharp and produces first-frame stills. Accepted files have separate receipts so an interrupted upload can resume.
+
+Use `icon` and `header` for stills. Motion-capable terminals may use `iconAnimated` and `headerAnimated` when present. `artworkIds` maps each role to its original Arweave item. Verify the file against the corresponding profile SHA-256 before rendering. The hash in the profile precedes upload, so the receipt IDs come from the relay. To locate candidates independently, search Arweave for the tags OTR-Digest (revision), OTR-Role (icon or header) and Solana-Receipt (proposal signature). Verify bytes, never trust tags alone. A preview can contain unapproved artwork. Only the approved feed is suitable for terminals.
+
+Mainnet requests a separate SOL quote from Turbo for each file and the JSON profile, then sums them. OTR adds no margin. For a positive quote the proposer pays Turbo in the same transaction as the proposal memo. The transfer goes to the pinned Turbo address checked against /v1/info. A second memo directs upload credits to a proposal-specific signer. Quotes above 0.001 SOL stop before signing. A confirmed zero quote needs only the proposal memo. Devnet supports zero-cost uploads only.
+
+The Solana payment and Arweave upload are separate operations. Voting waits for the finalized transaction, matching paid credit when required, and Turbo acceptance. Retry a stalled upload with the same signed receipt. Neither registration nor refunds are guaranteed. The paid mainnet flow requires live verification before launch.
+
+## For terminals
+
+- GET /token-profiles/latest/v1 — current approved snapshot, newest approval first.
+- GET /token-profiles/recent-updates/v1 — active revisions approved in the last 24 hours.
+- GET /community-takeovers/latest/v1 — current community profiles with UTC claimDate.
+- GET /v1/solana/{mint} — status and counts only. Surface pending status without proposed links.
+- GET /v1/events?mint={mint}&after={seq} — ordered, per-mint submitted, pending, expired, approved, replaced and quarantined transitions. No raw destinations. Sequence starts at 1. Refresh the approved snapshot on change. Keep the last good snapshot on failure.
+- GET /api/registry?id={id} — **untrusted** raw evidence, profile, signed messages, observed grouping data and archive receipt. Do not use this as the public profile feed.
+
+Use the example indexer from a terminal with Node 22 or later and dependencies installed. Pass a trusted origin and a private output directory. Never serve its untrusted subdirectory. The example checks signed evidence, keeps the previous state on failed reads and persists its per-mint cursor. Run again to update. Add --chain for historical RPC verification. The returned image feed URLs only serve the current approved revision.
+
+    node indexer.mjs https://YOUR-DEPLOYMENT MINT ./private-mirror --chain
+    node replay.mjs devnet-bundle.json qa.otr.test --chain
+    node replay.mjs devnet-flow.json localhost
+
+The host argument is the expected signed origin. The included fixtures used a browser adapter or a test harness. Use the original host for historical ballots. Offline replay checks manifest hashes, signatures, timestamps relative to server admission and count rules. --memo checks the finalized memo. --chain additionally checks observed funding, transfers and historic token balances at recorded slots. It requires sufficient RPC history. A replaced record must be interpreted alongside the mint’s subsequent revisions. Off-chain admission time and completeness remain trust assumptions. An operator can omit a ballot. Independent replay does not eliminate dependence on a collector.
+
+## Run and verify
+
+Use Node 22+, npm install, npm test, npm run build and vercel dev. Attach a private Blob store (BLOB_READ_WRITE_TOKEN). Devnet RPC defaults to public devnet. SOLANA_DEVNET_RPC_URL overrides it. OTR_NETWORK=mainnet explicitly enables real transactions using SOLANA_RPC_URL or public mainnet. Keep previews on devnet. Use separate stores for unrelated deployments. The v2 namespace does not automatically import v1 records. Check legacy state before migration.
+
+The Linux build runs a Chromium demo including linked wallets and simulated terminal approval. For a separate opt-in browser test use a throwaway devnet-only keypair stored outside the repository and a dedicated private test store. This creates a disposable SPL mint and memo using test SOL. Never supply a mainnet key.
+
+    OTR_TEST_KEYFILE=/absolute/path/to/disposable-devnet.json node devnet-test.mjs
+
+[devnet-flow.json](devnet-flow.json) records one real test holder signing, flagging and withdrawing. [devnet-bundle.json](devnet-bundle.json) records 11 controlled wallets originally overcounted when amounts differed. The revised grouping counts one. The positive ten-group approval, replacement and quarantine tests use simulated chain data. Real extension prompts and ten genuinely independent holders have not been verified. The older devnet-proof.json is v0.3 history.
+
+Pump codes are for social support. Optional PUMP_API_KEY enables a read-only code lookup. Neither a matching post nor a screenshot counts as a ballot. Pump voting, Fomo, rival rounds, creator authority, multiple independent relays and automatic memo discovery remain roadmap items. No Telegram step.
+
+Apache 2.0. See [SECURITY.md](SECURITY.md) before signing.
