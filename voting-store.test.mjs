@@ -58,3 +58,24 @@ test('transitional store protects the fifth slot across concurrent requests',asy
  await assert.rejects(store.reserve('wallet1','mint9','id9'),/wallet/)
  assert.equal((await store.capacity()).used,5)
 })
+
+import {migratePilot} from './voting-store.mjs'
+test('legacy devnet imports retain ballots and release duplicate slots exactly once',()=>{
+ const run=setup(),entries=[]
+ for(let i=0;i<3;i++){
+  const data=round(i),c=data.claims[0]
+  Object.assign(c,{account:'same',at:0,expires:86400000,ready:null,history:[{signature:'saved'}]})
+  data.log=[]
+  migratePilot(data,3700000,'mainnet')
+  assert.equal(c.expires,86400000)
+  migratePilot(data,3700000,'devnet')
+  migratePilot(data,3700001,'devnet')
+  assert.equal(data.log.length,1)
+  assert.equal(c.legacyExpires,86400000)
+  assert.equal(c.closed,'expired')
+  entries.push(['mints/'+data.mint,data])
+ }
+ run('import',{entries},3700000)
+ assert.equal(run('capacity',{},3700000).used,0)
+ assert.equal(run('read',{key:'mints/mint2'}).data.claims[0].history[0].signature,'saved')
+})

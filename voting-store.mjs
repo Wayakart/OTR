@@ -1,5 +1,18 @@
 import {createHash} from 'node:crypto'
 import {demand,network} from './chain.mjs'
+import {rules,finalize} from './protocol.mjs'
+
+// Earlier devnet trials allowed a wallet to hold multiple 24-hour slots.
+// Preserve original deadlines and evidence when closing stale, unqualified trials.
+export function migratePilot(data,now,cluster){
+ const c=data.claims.at(-1)
+ if(cluster==='devnet'&&c&&!c.closed&&!c.ready&&c.expires-c.at===86400000&&now>=c.at+rules.expiry){
+  c.legacyExpires=c.expires
+  c.expires=c.at+rules.expiry
+  finalize(data,c,now)
+ }
+ return data
+}
 const registryKey=k=>k.startsWith('mints/')||k.startsWith('profiles/')
 let initialized
 export async function durableStore(blob,url,secret){
@@ -20,7 +33,7 @@ export async function durableStore(blob,url,secret){
   for(const mint of await blob.mints()){
    const key='mints/'+mint, {data}=await blob.read(key)
    if(data.mint!==mint)throw Error('Unexpected mint')
-   entries.push([key,data])
+   entries.push([key,migratePilot(data,Date.now(),network)])
    for(const c of data.claims){
     const profile='profiles/'+c.id,p=(await blob.read(profile)).data
     if(createHash('sha256').update(JSON.stringify(p)).digest('hex')!==c.id)throw Error('Invalid profile during migration')
