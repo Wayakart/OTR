@@ -65,6 +65,23 @@ test('ten new holders cannot substitute for five prior groups',()=>{
  for(let i=0;i<10;i++)add(i,1,'endorse',{prior:i<4})
  assert.equal(c.ready,null)
 })
+test('one hour includes the minimum review and rejects a tenth vote at the deadline',()=>{
+ const {c,db,add}=fill(9)
+ assert.equal(c.expires,60*min)
+ assert.equal(rules.window,15*min)
+ finalize(db,c,c.expires-1)
+ assert.equal(status(c).status,'pending')
+ assert.throws(()=>add(9,c.expires),/expired/)
+ finalize(db,c,c.expires)
+ assert.equal(status(c).status,'expired')
+ assert.equal(db.active,undefined)
+})
+test('quorum just before expiry can settle even if the balance check is delayed',()=>{
+ const {c,db,add}=fill(9)
+ add(9,c.expires-1)
+ finalize(db,c,c.expires+1000,{lost:[],slots:[42]})
+ assert.equal(db.active,c.id)
+})
 test('one round at a time, expiry reopens the mint',()=>{
  const {c,db}=open()
  const next={id:'next',mint:c.mint,at:rules.expiry}
@@ -269,7 +286,7 @@ test('saved browser devnet run ends with zero votes after withdrawal',async()=>{
 
 test('background checks at minute 15 and expiry contain no pending links',async()=>{
  const jobs=[]
- await scheduleRound({mint:'demo',at:0,expires:86400000},()=>0,(topic,data,opts)=>jobs.push({topic,data,opts}))
- assert.deepEqual(jobs.map(j=>j.opts.delaySeconds),[900,86400])
+ await scheduleRound({mint:'demo',at:0,expires:rules.expiry},()=>0,(topic,data,opts)=>jobs.push({topic,data,opts}))
+ assert.deepEqual(jobs.map(j=>j.opts.delaySeconds),[900,3600])
  assert.deepEqual(jobs[0].data,{mint:'demo',network})
 })

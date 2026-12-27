@@ -15,7 +15,7 @@ export function manifest(p){
 }
 
 // Pure decision rules shared by the collector and independent replay.
-export const rules=Object.freeze({min:10,prior:5,pending:3,flags:3,window:900000,expiry:86400000})
+export const rules=Object.freeze({min:10,prior:5,pending:3,flags:3,window:900000,expiry:3600000})
 export function groups(votes){
  const parent=new Map(votes.map(e=>[e.account,e.account]))
  function root(a){
@@ -92,6 +92,7 @@ export function begin(db,claim){
  return c
 }
 export function admit(db,c,e){
+ if(isOpen(c)&&e.at>=c.expires)throw Error('This vote has expired')
  if(c.id!==e.id||c.mint!==e.mint||(!isOpen(c)&&!(c.id===db.active&&e.action==='flag')))throw Error('This vote has closed')
  const old=c.ballots[e.account]
  if(old&&e.time<=old.time)throw Error('Duplicate or outdated vote')
