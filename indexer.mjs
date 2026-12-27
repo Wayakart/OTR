@@ -50,7 +50,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  const {origin,host}=new URL(base)
  const root=join(directory,encodeURIComponent(host),network,address(mint))
  const get=async path=>{
-  const r=await fetch(origin+path,{redirect:'error',signal:AbortSignal.timeout(60000)})
+  const r=await fetch(origin+path+(path.includes('?')?'&':'?')+'network='+network,{redirect:'error',signal:AbortSignal.timeout(60000)})
   if(!r.ok)throw Error('HTTP '+r.status)
   return r.json()
  }

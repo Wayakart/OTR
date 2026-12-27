@@ -4,8 +4,9 @@ import {ensureArchive,archiveLimit,quote} from '../archive.mjs'
 import {checkCallouts} from '../pump.mjs'
 import {createHash} from 'node:crypto'
 import {manifest,status,tally,begin,admit,finalize,isOpen,refresh} from '../protocol.mjs'
-import {address,demand,verify,holder,balances,prepare,receipt,network,checkMint,memoText,rpc} from '../chain.mjs'
+import {address,demand,verify,holder,balances,prepare,receipt,checkMint,memoText,rpc} from '../chain.mjs'
 import {storage,update,ballotWriter} from '../store.mjs'
+import {cluster,selectCluster,onCluster,mainnetEnabled} from '../cluster.mjs'
 const hash=p=>createHash('sha256').update(JSON.stringify(p)).digest('hex')
 const validId=id=>demand(typeof id==='string'&&/^[a-f0-9]{64}$/.test(id),'Invalid profile ID')
 const profileKey=id=>'profiles/'+id
@@ -34,7 +35,7 @@ async function mapLimit(items,fn){
  return out
 }
 export async function scheduleRound(c,now,send){
- const data={mint:c.mint,network}
+ const data={mint:c.mint,network:cluster()}
  await Promise.all([c.at+900000,c.expires].map(at=>send('otr-check',data,{
   delaySeconds:Math.max(1,Math.ceil((at-now())/1000)),retentionSeconds:172800
  })))
@@ -44,15 +45,16 @@ async function enqueue(c,now){
  await scheduleRound(c,now,send)
 }
 export function createHandler({open=storage,now=Date.now,call=rpc,schedule=enqueue,storeProfile=ensureArchive,price=quote}={}){
- const writeBallot=ballotWriter()
+ const writers={devnet:ballotWriter(),mainnet:ballotWriter()}
  return async function handler(req,res){
  res.setHeader('Cache-Control','no-store')
  const send=x=>res.status(200).json(x)
  try{
+ const network=cluster(),writeBallot=writers[network]
  const domain=req.headers.host, q=req.query
  if(req.method==='GET'){
   res.setHeader('Access-Control-Allow-Origin','*')
-  if(q.config)return send({network,version:2})
+  if(q.config)return send({network,version:2,mainnetEnabled:mainnetEnabled()})
   if(q.check)return send(await checkMint(q.check,call))
  }
  const store=await open()
@@ -87,9 +89,9 @@ export function createHandler({open=storage,now=Date.now,call=rpc,schedule=enque
     .filter(c=>q.feed!=='recent-updates'||now()-c.approvedAt<=86400000).sort((a,b)=>b.approvedAt-a.approvedAt)
    return send(await mapLimit(live,async c=>{
     const p=await profile(store,c.id),url='https://'+domain
-    const image=k=>p[k]?url+'/api/registry?id='+c.id+'&image='+k:null
+    const image=k=>p[k]?url+'/api/registry?network='+network+'&id='+c.id+'&image='+k:null
     const date=new Date(c.approvedAt).toISOString()
-    return {url:url+'/#claim/'+c.id,chainId:'solana',tokenAddress:c.mint,icon:image('icon'),header:image('header'),...Object.fromEntries(roles.filter(k=>p[k]?.motion).map(k=>[k+'Animated',image(k)+'&original=1'])),artworkIds:Object.fromEntries(Object.entries(c.archive?.media||{}).map(([k,v])=>[k,v.id])),description:p.description,revision:c.id,arweaveId:c.archive?.id,updatedAt:date,...(q.feed==='cto'?{claimDate:date}:{}),links:[...(p.social?[{type:'twitter',url:p.social}]:[]),...(p.website?[{label:'Website',url:p.website}]:[])]}
+    return {url:url+(network==='devnet'?'/?network=devnet':'/')+'#claim/'+c.id,chainId:'solana',tokenAddress:c.mint,icon:image('icon'),header:image('header'),...Object.fromEntries(roles.filter(k=>p[k]?.motion).map(k=>[k+'Animated',image(k)+'&original=1'])),artworkIds:Object.fromEntries(Object.entries(c.archive?.media||{}).map(([k,v])=>[k,v.id])),description:p.description,revision:c.id,arweaveId:c.archive?.id,updatedAt:date,...(q.feed==='cto'?{claimDate:date}:{}),links:[...(p.social?[{type:'twitter',url:p.social}]:[]),...(p.website?[{label:'Website',url:p.website}]:[])]}
    }))
   }
   return send(all.flatMap(db=>db.claims.map(status)).sort((a,b)=>b.at-a.at))
@@ -186,4 +188,9 @@ export function createHandler({open=storage,now=Date.now,call=rpc,schedule=enque
  }
  }
 }
-export default createHandler()
+const handle=createHandler()
+export default function registry(req,res){
+ const selected=selectCluster(req.query.network)
+ if(!selected)return res.status(400).json({error:'Invalid or unavailable network'})
+ return onCluster(selected,()=>handle(req,res))
+}

@@ -3,7 +3,8 @@ import bs58 from 'bs58'
 import {Readable} from 'node:stream'
 import {createHash,createHmac} from 'node:crypto'
 import {turboRecipient} from './payment.mjs'
-import {demand,network} from './chain.mjs'
+import {cluster} from './cluster.mjs'
+import {demand} from './chain.mjs'
 export const archiveLimit=100000
 const endpoint='https://turbo.ardrive.io'
 async function request(path,body){
@@ -40,7 +41,7 @@ async function free(turbo,size,items=[size]){
 }
 export async function quote(store,id,items){
  const total=items.reduce((a,b)=>a+b,0)
- if(network==='devnet'){
+ if(cluster()==='devnet'){
   demand(await free(await turboClient(await signer(store)),total,items),'Devnet cannot pay real SOL. For this pilot use a smaller profile or omit the images.')
   return null
  }
@@ -71,7 +72,7 @@ export async function upload(store,claim){
  const {id,tx,payment}=claim
  const pair=await signer(store,payment?id:null)
  if(payment){
-  demand(network==='mainnet'&&payment.destination===pair.publicKey.toBase58(),'Storage destination mismatch')
+  demand(cluster()==='mainnet'&&payment.destination===pair.publicKey.toBase58(),'Storage destination mismatch')
   const {creditedTransaction:c}=await request('/v1/account/balance/solana',{tx_id:tx})
   demand(c,'Waiting for storage credit')
   demand(c.transactionId===tx&&c.destinationAddress===payment.destination&&Number(c.transactionQuantity)===payment.lamports,

@@ -1,5 +1,6 @@
 import {createHash} from 'node:crypto'
-import {demand,network} from './chain.mjs'
+import {cluster} from './cluster.mjs'
+import {demand} from './chain.mjs'
 import {rules,finalize} from './protocol.mjs'
 
 // Earlier devnet trials allowed a wallet to hold multiple 24-hour slots.
@@ -14,9 +15,10 @@ export function migratePilot(data,now,cluster){
  return data
 }
 const registryKey=k=>k.startsWith('mints/')||k.startsWith('profiles/')
-let initialized
+const initialized=new Map()
 export async function durableStore(blob,url,secret){
  if(!/^https:\/\/otr-votes\.[a-z0-9-]+\.workers\.dev$/.test(url)||!secret)throw Error('Invalid voting service configuration')
+ const network=cluster()
  async function call(op,fields={}){
   const response=await fetch(url+'/'+network,{method:'POST',redirect:'error',cache:'no-store',
    headers:{'Content-Type':'application/json',Authorization:'Bearer '+secret},
@@ -27,7 +29,7 @@ export async function durableStore(blob,url,secret){
   return value
  }
  // Only import the small original pilot, never merge snapshots after cutover.
- if(!initialized)initialized=(async()=>{
+ if(!initialized.has(network))initialized.set(network,(async()=>{
   if(await call('ready'))return
   const entries=[]
   for(const mint of await blob.mints()){
@@ -41,8 +43,8 @@ export async function durableStore(blob,url,secret){
    }
   }
   if(!await call('import',{entries}))throw Error('Failed to import voting records')
- })().catch(e=>{initialized=null;throw e})
- await initialized
+ })().catch(e=>{initialized.delete(network);throw e}))
+ await initialized.get(network)
  return {...blob,backend:'cloudflare',
   read:key=>registryKey(key)?call('read',{key}):blob.read(key),
   save:(key,data,etag)=>registryKey(key)?call('save',{key,data,etag}):blob.save(key,data,etag),

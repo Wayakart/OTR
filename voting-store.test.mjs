@@ -79,3 +79,44 @@ test('legacy devnet imports retain ballots and release duplicate slots exactly o
  assert.equal(run('capacity',{},3700000).used,0)
  assert.equal(run('read',{key:'mints/mint2'}).data.claims[0].history[0].signature,'saved')
 })
+
+import {cluster,onCluster} from './cluster.mjs'
+import registry,{scheduleRound} from './api/registry.js'
+import {durableStore} from './voting-store.mjs'
+test('web defaults, preview restrictions and invalid network rejection',async t=>{
+ const before=process.env.VERCEL_ENV
+ t.after(()=>{if(before===undefined)delete process.env.VERCEL_ENV;else process.env.VERCEL_ENV=before})
+ async function config(network){
+  return registry({method:'GET',headers:{host:'test'},query:{config:'1',network}},
+    {setHeader(){},status(code){return {json:data=>({code,...data})}}})
+ }
+ process.env.VERCEL_ENV='production'
+ assert.equal((await config()).network,'mainnet')
+ assert.equal((await config('devnet')).network,'devnet')
+ for(const n of ['','bad',['devnet','mainnet']])assert.equal((await config(n)).code,400)
+ process.env.VERCEL_ENV='preview'
+ assert.equal((await config()).network,'devnet')
+ assert.equal((await config('mainnet')).code,400)
+})
+test('concurrent network requests isolate Cloudflare startup, reads and delayed jobs',async t=>{
+ const before=process.env.VERCEL_ENV
+ t.after(()=>{if(before===undefined)delete process.env.VERCEL_ENV;else process.env.VERCEL_ENV=before})
+ process.env.VERCEL_ENV='production'
+ const starts=[]
+ t.mock.method(globalThis,'fetch',async(url,opts)=>{
+  await new Promise(r=>setImmediate(r))
+  const op=JSON.parse(opts.body).op
+  const name=new URL(url).pathname.slice(1)
+  if(op==='ready')starts.push(name)
+  return Response.json(op==='ready'?true:name)
+ })
+ await Promise.all(['mainnet','devnet','devnet','mainnet'].map(name=>onCluster(name,async()=>{
+  const store=await durableStore({},'https://otr-votes.example.workers.dev','test')
+  assert.equal(await store.mints(),name)
+  assert.equal(cluster(),name)
+  const jobs=[]
+  await scheduleRound({mint:'test',at:0,expires:3600000},()=>0,async(_,data)=>jobs.push(data.network))
+  assert.deepEqual(jobs,[name,name])
+ })))
+ assert.deepEqual(starts.sort(),['devnet','mainnet'])
+})

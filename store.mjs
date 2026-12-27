@@ -1,7 +1,7 @@
 import {pilotStore,durableStore} from './voting-store.mjs'
-import {network} from './chain.mjs'
-const prefix='otr-v2/'+network+'/'
+import {cluster} from './cluster.mjs'
 export async function storage(){
+ const prefix='otr-v2/'+cluster()+'/'
  const {get,put,list}=await import('@vercel/blob')
  const opts={access:'private'}
  async function read(key){

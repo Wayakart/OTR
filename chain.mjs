@@ -4,11 +4,12 @@ import {PublicKey} from '@solana/web3.js'
 import bs58 from 'bs58'
 import nacl from 'tweetnacl'
 import {message} from './protocol.mjs'
-export const network=process.env.OTR_NETWORK==='mainnet'?'mainnet':'devnet'
+import {cluster} from './cluster.mjs'
+export {network} from './cluster.mjs'
 export function demand(ok,msg){if(!ok)throw Object.assign(Error(msg),{public:true})}
 export function address(m){demand(typeof m==='string'&&new PublicKey(m).toBase58()===m,'Invalid address');return m}
 export async function rpc(method,...params){
- const url=(network==='mainnet'?process.env.SOLANA_RPC_URL:process.env.SOLANA_DEVNET_RPC_URL)||(network==='devnet'?'https://api.devnet.solana.com':'https://api.mainnet-beta.solana.com')
+ const url=(cluster()==='mainnet'?process.env.SOLANA_RPC_URL:process.env.SOLANA_DEVNET_RPC_URL)||(cluster()==='devnet'?'https://api.devnet.solana.com':'https://api.mainnet-beta.solana.com')
  for(let attempt=0;attempt<3;attempt++){
  const r=await fetch(url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({id:1,jsonrpc:'2.0',method,params}),signal:AbortSignal.timeout(9500)})
  if(r.status===429&&attempt<2){
@@ -30,12 +31,12 @@ export async function checkMint(m,call=rpc){
  return {decimals:info(a).decimals,metadata:info(a).extensions?.find(e=>e.extension==='tokenMetadata')?.state?.name||''}
 }
 export function verify(e,domain,now){
- demand(['endorse','withdraw','flag'].includes(e.action)&&e.domain===domain&&e.network===network&&Number.isSafeInteger(e.time)&&Math.abs(now-e.time)<300000,'Invalid or expired action')
+ demand(['endorse','withdraw','flag'].includes(e.action)&&e.domain===domain&&e.network===cluster()&&Number.isSafeInteger(e.time)&&Math.abs(now-e.time)<300000,'Invalid or expired action')
  demand(nacl.sign.detached.verify(Buffer.from(message(e)),bs58.decode(e.signature),new PublicKey(e.account).toBytes()),'Invalid signature')
 }
 export async function prepare(account,text,call=rpc,payment=null){
  const blockhash=(await call('getLatestBlockhash',{commitment:'confirmed'})).value.blockhash
- const tx=transaction(account,blockhash,text,payment,network)
+ const tx=transaction(account,blockhash,text,payment,cluster())
  const raw=tx.serialize({requireAllSignatures:false}).toString('base64')
  const sim=await call('simulateTransaction',raw,{encoding:'base64',commitment:'confirmed'})
  demand(!sim.value.err,'Simulation failed. Check fee balance.')
@@ -48,7 +49,7 @@ export async function receipt(sig,account,text,call=rpc,payment=null){
  const tx=await call('getTransaction',sig,{encoding:'json',...finalized,maxSupportedTransactionVersion:0})
  demand(tx,'Waiting for finality')
  const msg=tx.transaction.message
- const expected=transaction(account,msg.recentBlockhash,text,payment,network).instructions
+ const expected=transaction(account,msg.recentBlockhash,text,payment,cluster()).instructions
  demand(!tx.meta.err&&msg.accountKeys[0]===account&&msg.instructions.length===expected.length&&
   expected.every((ix,j)=>{
    const i=msg.instructions[j]

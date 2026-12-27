@@ -7,7 +7,10 @@ import bs58 from 'bs58'
 import {manifest,message,begin,admit,finalize,status} from './protocol.mjs'
 const $=x=>document.querySelector(x),app=$('#app'),dlg=$('dialog')
 const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
-const get=async(q='',data)=>{const r=await fetch('/api/registry'+q,data?{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(data)}:{});const j=await r.json();if(!r.ok)throw Error(j.error||'Registry unavailable');return j}
+const params=new URLSearchParams(location.search)
+const requested=params.has('network')?params.get('network'):undefined
+const scoped=path=>network?path+(path.includes('?')?'&':'?')+'network='+network:path
+const get=async(q='',data)=>{const r=await fetch(scoped('/api/registry'+q),data?{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(data)}:{});const j=await r.json();if(!r.ok)throw Error(j.error||'Registry unavailable');return j}
 function alertBox(html){$('#pop').innerHTML=html;dlg.showModal()}
 const btn=(s,id,cls='blue')=>'<button class="'+cls+'" id="'+id+'">'+s+'</button>'
 function on(id,fn){const el=$('#'+id);el.onclick=async()=>{el.disabled=true;try{await fn()}catch(e){alertBox('<h3>Action paused</h3><p>'+esc(e.message)+'</p>')}finally{el.disabled=false}}}
@@ -151,7 +154,7 @@ function editor(mint){
   const sol=n=>(n/1e9).toFixed(9).replace(/0+$/,'').replace(/\.$/,'')+' SOL'
   const cost=payment?.lamports||0
   const details=payment?'<p>One transfer to Turbo and two memos. Verify the storage recipient and amount. Reject any additional instructions.</p><small>Turbo '+esc(payment.recipient)+'<br>Storage credit account '+esc(payment.destination)+'</small>':'<p>One memo only. Reject transfers or any extra instruction.</p>'
-  alertBox('<h3>One transaction · '+network+'</h3><p>Arweave storage ('+bytes.toLocaleString('en-US')+' bytes) · '+(cost?sol(cost):'Free')+'<br>OTR listing fee · 0 SOL<br>Solana network fee · '+sol(fee)+'<br><strong>Total · '+sol(cost+fee)+'</strong></p>'+details+'<small>'+esc(account)+'<br>Mint '+esc(mint)+'<br>SHA256 '+id+'</small><p>Payment and upload are separate steps. If the upload stalls, resume with your receipt.</p>'+btn('Sign and publish','sendMemo'))
+  alertBox('<h3>One transaction · '+network+'</h3><p>Arweave storage ('+bytes.toLocaleString('en-US')+' bytes) · '+(cost?sol(cost):'Free')+'<br>OTR listing fee · 0 SOL<br>Solana network fee · '+sol(fee)+'<br><strong>Total · '+sol(cost+fee)+'</strong></p>'+details+'<small>'+esc(account)+'<br>Mint '+esc(mint)+'<br>SHA256 '+id+'</small><p>Payment and upload are separate steps. If the upload stalls, resume with your receipt.</p>'+btn(network==='mainnet'?'Sign on mainnet · '+sol(cost+fee):'Sign and publish','sendMemo'))
   on('sendMemo',async()=>{
    if(Object.keys(files).length)await saveArt(id,files)
    let result
@@ -174,7 +177,7 @@ async function claim(id){
  const tools=open?routes(id)+btn('Withdraw vote or flag','withdraw','light'):''
  const canFlag=open||r.status==='active'
  if(await digest(p)!==id)throw Error('Proposal hash mismatch')
- const src=k=>p[k]?.sha256?'/api/registry?id='+id+'&image='+k+'&preview=1&original=1':p[k]
+ const src=k=>p[k]?.sha256?scoped('/api/registry?id='+id+'&image='+k+'&preview=1&original=1'):p[k]
  app.innerHTML=page('Untrusted submission / '+esc(r.status),esc(p.name),'<small>'+esc(p.mint)+'</small><div class="box">'+(p.header?'<img alt="Submitted banner" src="'+src('header')+'">':'')+(p.icon?'<img alt="Submitted logo" width="72" src="'+src('icon')+'">':'')+'<p>'+esc(p.description)+'</p><small>Proposed destinations · Treat as untrusted<br>'+esc(p.website)+'<br>'+esc(p.social)+'</small></div><div class="num">'+r.verified+' / 10</div><p>Estimated holder groups · '+r.signatures+' raw endorsements · '+r.prior+' / 5 prior groups · '+r.reports+' / 3 prior groups reporting</p>'+countdown+picker()+tools+'<div class="actions">'+(canFlag?btn('Flag','flag','light'):'')+btn('Share','share','light')+'</div><p>Messages and wallet addresses are public. Flagging replaces your vote. Three prior groups can quarantine the profile. Approval locks voting.</p><div class="actions">'+link('/api/registry?id='+id,'Evidence ↗')+link('#registry/'+p.mint,'History')+'</div>')
  if(r.network!==network)throw Error('Network changed. Reload.')
  if(r.clusters.length){
@@ -215,7 +218,12 @@ async function claim(id){
  const body={...e,signature:bs58.encode(signed.signature||signed)}
  for(let attempt=0;;attempt++){
   try{await get('',body);break}
-  catch(err){if(attempt===2||!/Concurrent votes|RPC unavailable/.test(err.message))throw err;await new Promise(r=>setTimeout(r,3500))}
+  catch(err){
+   // Spread conflicting writes across instances. Reuse the same signed ballot.
+   const conflict=/Concurrent votes/.test(err.message)
+   if(conflict ? attempt>=4 : attempt>=2||!/RPC unavailable/.test(err.message))throw err
+   await new Promise(r=>setTimeout(r,conflict?1600+Math.random()*3400:3500))
+  }
  }
  await claim(id)
  })
@@ -233,16 +241,24 @@ function route(){
  if(k==='methods')return demo(8,true)
  if(k==='roadmap')return app.innerHTML=page('Open Token Registry','What comes next?',roadmap)
  if(k==='proposal')return app.innerHTML=page('Voting rules','One mint. One vote.',steps+'<article><h3>How it works</h3><p>Three groups make an update pending. Ten groups must endorse it, including five that held before the memo. If quorum arrives early, the update waits until minute 15. After 15 minutes, qualifying proposals publish as soon as balances are verified. If the threshold is still unmet one hour after registration, the proposal expires and anyone can start again. No reviewer signs off.</p><p>OTR estimates groups from shared transactions, token transfers and closely timed wallet activity. This can miss links or group unrelated traders. Three independent prior groups reporting bad links quarantine the update.</p><p>A new vote leaves the last approved profile in place. This pilot collects signatures on one relay. Anyone can replay them.</p>'+link('#roadmap','Roadmap ↗')+'</article>')
- if(k==='api')return app.innerHTML=page('Terminal integration','Index approved links.','<p>Poll the latest snapshot. Replace cached records on success only. Recent updates cover 24 hours. The CTO feed includes claimDate. Use the status API to surface pending counts without links. Treat raw profiles as untrusted.</p>'+['/token-profiles/latest/v1','/token-profiles/recent-updates/v1','/community-takeovers/latest/v1','/api/registry','/v1/events'].map(s=>'<a href="'+s+'"><pre>GET '+s+'</pre></a>').join('')+'<p>Replay per mint using the last seq. On approved, replaced or quarantined, refresh the snapshot.</p><pre>GET /v1/events?mint={mint}&amp;after={seq}</pre><pre>GET /v1/solana/{mint}</pre>')
- if(k==='source')return app.innerHTML=page('Apache 2.0 / v0.4','Open by design.','<p>Review the rules, implementation and tests. This pilot has no automatic creator privileges. Wallet grouping uses public heuristics. <a class="text" href="https://github.com/Wayakart/OTR">View Wayakart/OTR on GitHub ↗</a></p>'+['README.md','SECURITY.md','indexer.mjs','devnet-test.mjs','protocol.mjs','archive.mjs','payment.mjs','media.mjs','media-store.mjs','editor-media.mjs','pump.mjs','chain.mjs','store.mjs','voting-store.mjs','replay.mjs','api/registry.js','api/settle.js','client.mjs','test.mjs','public/index.html','public/style.css','build.mjs','buffer.mjs','vercel.json','package.json','LICENSE'].map(f=>'<a class="item" href="/source/'+f.replace('/','-')+'.txt">'+f+' ↗</a>').join(''))
+ if(k==='api')return app.innerHTML=page('Terminal integration','Index approved links.','<p>Poll the latest snapshot. Replace cached records on success only. Recent updates cover 24 hours. The CTO feed includes claimDate. Use the status API to surface pending counts without links. Treat raw profiles as untrusted.</p>'+['/token-profiles/latest/v1','/token-profiles/recent-updates/v1','/community-takeovers/latest/v1','/api/registry','/v1/events'].map(s=>'<a href="'+scoped(s)+'"><pre>GET '+scoped(s)+'</pre></a>').join('')+'<p>Replay per mint using the last seq. On approved, replaced or quarantined, refresh the snapshot.</p><pre>GET /v1/events?mint={mint}&amp;after={seq}</pre><pre>GET /v1/solana/{mint}</pre>')
+ if(k==='source')return app.innerHTML=page('Apache 2.0 / v0.4','Open by design.','<p>Review the rules, implementation and tests. This pilot has no automatic creator privileges. Wallet grouping uses public heuristics. <a class="text" href="https://github.com/Wayakart/OTR">View Wayakart/OTR on GitHub ↗</a></p>'+['README.md','cluster.mjs','SECURITY.md','indexer.mjs','devnet-test.mjs','protocol.mjs','archive.mjs','payment.mjs','media.mjs','media-store.mjs','editor-media.mjs','pump.mjs','chain.mjs','store.mjs','voting-store.mjs','replay.mjs','api/registry.js','api/settle.js','client.mjs','test.mjs','public/index.html','public/style.css','build.mjs','buffer.mjs','vercel.json','package.json','LICENSE'].map(f=>'<a class="item" href="/source/'+f.replace('/','-')+'.txt">'+f+' ↗</a>').join(''))
  home()
  }).catch(e=>alertBox('<h3>Couldn’t load this record</h3><p>'+esc(e.message)+'</p>'+link('#home','Home')))
 }
-get('?config=1').then(cfg=>{
- if(!['mainnet','devnet'].includes(cfg.network))throw Error('Unknown network')
+get('?config=1'+(requested===undefined?'':'&network='+encodeURIComponent(requested))).then(cfg=>{
+ if(!['mainnet','devnet'].includes(cfg.network)||(requested!==undefined&&cfg.network!==requested))throw Error('Unknown network')
  network=cfg.network
  $('footer span').textContent='OTR · '+network
- if(network==='devnet')$('header').insertAdjacentHTML('afterend','<div class="testnet">SOLANA DEVNET · Test tokens only · Set your wallet to devnet</div>')
+ const live=network==='mainnet'
+ const text=live?'Mainnet · Real SOL':'Devnet · Test tokens only'
+ const swap=cfg.mainnetEnabled?'<a id="swap" href="'+(live?'/?network=devnet':'/?network=mainnet')+'">'+(live?'Switch to devnet':'Switch to mainnet')+'</a>':''
+ $('header').insertAdjacentHTML('afterend','<div class="netbar '+network+'"><strong>'+text+'</strong>'+swap+'</div>')
+ // Never carry an open claim or a payment into another network.
+ if($('#swap'))$('#swap').onclick=e=>{
+  if(location.hash.startsWith('#new/')&&!confirm('Switch networks and leave this draft?')){e.preventDefault();return}
+  e.currentTarget.hash=['#registry','#demo','#api','#proposal','#roadmap','#source','#methods'].includes(location.hash)?location.hash:'#registry'
+ }
  window.onhashchange=route
  route()
 }).catch(()=>app.textContent='Registry unavailable. Reload to retry.')
