@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {message,manifest,groups,rules,begin,admit,status,finalize} from './protocol.mjs'
 import {verify,network,memo,memoText,holder} from './chain.mjs'
-import {createHandler} from './api/registry.js'
+import {createHandler,scheduleRound} from './api/registry.js'
 import {collect} from './indexer.mjs'
 import {replay,verifyChain} from './replay.mjs'
 import bundle from './devnet-bundle.json' with {type:'json'}
@@ -41,13 +41,13 @@ test('100 wallets with the same acquisition transaction have one vote',()=>{
  for(let i=0;i<100;i++)add(i,100,'endorse',{tx:'batch'})
  assert.equal(status(c).verified,1);assert.equal(c.ready,null)
 })
-test('withdrawal breaks quorum, late votes reset cooldown, approval is durable',()=>{
+test('withdrawal breaks quorum, late quorum is immediately eligible, approval is durable',()=>{
  const {add,db,c}=fill()
  assert.equal(c.ready,15*min);add(0,14*min,'withdraw')
  assert.equal(c.ready,null);add(0,18*min)
- assert.equal(c.ready,23*min)
- finalize(db,c,23*min-1);assert.equal(db.active,undefined)
- finalize(db,c,23*min,{lost:[],slots:[42]})
+ assert.equal(c.ready,18*min)
+ finalize(db,c,18*min-1);assert.equal(db.active,undefined)
+ finalize(db,c,18*min,{lost:[],slots:[42]})
  assert.equal(db.active,c.id)
  assert.throws(()=>add(0,24*min,'withdraw'))
  const second=begin(db,{id:'two',mint:c.mint,at:25*min})
@@ -91,7 +91,7 @@ test('reject invalid links and misleading URLs',()=>{
  for(const website of ['javascript:alert(1)','https://me@example.com','https://127.0.0.1','http://example.com'])
  assert.throws(()=>manifest({round:'0'.repeat(32),mint:'x',name:'x',description:'x',website}))
 })
-test('public API lifecycle with synthetic RPC and concurrent writes',async()=>{
+for(const late of [false,true])test(late?'late tenth vote publishes in the same request':'public API lifecycle with synthetic RPC and concurrent writes',async()=>{
  let time=1700000000000,version=0,down=false
  const files=new Map(),keys=Array.from({length:13},()=>nacl.sign.keyPair())
  const accounts=keys.map(k=>bs58.encode(k.publicKey)),mint=accounts.at(-1)
@@ -117,7 +117,7 @@ test('public API lifecycle with synthetic RPC and concurrent writes',async()=>{
    default:throw Error(method)
   }
  }
- const handler=createHandler({open:async()=>store,now:()=>time,call})
+ const handler=createHandler({open:async()=>store,now:()=>time,call,schedule:async()=>{}})
  async function invoke(body,query={},expect=200){
   let code,data
   await handler({method:body?'POST':'GET',headers:{host:domain,origin:'https://'+domain,'content-type':'application/json'},body,query},{setHeader(){},status(n){code=n;return this},json(x){data=x}})
@@ -131,7 +131,14 @@ test('public API lifecycle with synthetic RPC and concurrent writes',async()=>{
   return {...e,signature:bs58.encode(nacl.sign.detached(Buffer.from(message(e)),keys[i].secretKey))}
  }
  await invoke(sign(11),{},400)
- await Promise.all(Array.from({length:10},(_,i)=>invoke(sign(i))))
+ await Promise.all(Array.from({length:late?9:10},(_,i)=>invoke(sign(i))))
+ if(late){
+  time+=18*min
+  const result=await invoke(sign(9))
+  assert.equal(result.status.status,'active')
+  assert.equal(result.status.approvedAt,time)
+  return
+ }
  await invoke(sign(0))
  const [row]=await invoke(null,{mint})
  assert.equal(row.verified,10);assert.equal(row.status,'pending')
@@ -252,4 +259,11 @@ test('saved browser devnet run ends with zero votes after withdrawal',async()=>{
  const result=replay(record,'localhost',record.evidence.at(-1).at)
  assert.equal(result.verified,0);assert.equal(result.flags,0)
  assert.deepEqual(record.evidence.map(e=>e.action),['endorse','flag','withdraw'])
+})
+
+test('background checks at minute 15 and expiry contain no pending links',async()=>{
+ const jobs=[]
+ await scheduleRound({mint:'demo',at:0,expires:86400000},()=>0,(topic,data,opts)=>jobs.push({topic,data,opts}))
+ assert.deepEqual(jobs.map(j=>j.opts.delaySeconds),[900,86400])
+ assert.deepEqual(jobs[0].data,{mint:'demo',network})
 })

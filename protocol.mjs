@@ -14,7 +14,7 @@ export function manifest(p){
 }
 
 // Pure decision rules shared by the collector and independent replay.
-export const rules=Object.freeze({min:10,prior:5,pending:3,flags:3,window:900000,cool:300000,expiry:86400000})
+export const rules=Object.freeze({min:10,prior:5,pending:3,flags:3,window:900000,expiry:86400000})
 export function groups(votes){
  const parent=new Map(votes.map(e=>[e.account,e.account]))
  function root(a){
@@ -79,7 +79,7 @@ export function refresh(db,c,at){
  if(!isOpen(c))return
  const qualified=t.verified>=rules.min&&t.prior>=rules.prior
  if(!qualified)c.ready=null
- else if(!c.ready)c.ready=Math.max(c.at+rules.window,at+rules.cool)
+ else if(!c.ready)c.ready=Math.max(c.at+rules.window,at)
  const stage=status(c).status
  if(stage!==c.stage){c.stage=stage;notify(db,c,stage,at)}
 }

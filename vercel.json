@@ -41,6 +41,15 @@
   "functions": {
     "api/registry.js": {
       "maxDuration": 60
+    },
+    "api/settle.js": {
+      "maxDuration": 60,
+      "experimentalTriggers": [
+        {
+          "type": "queue/v2beta",
+          "topic": "otr-check"
+        }
+      ]
     }
   }
 }

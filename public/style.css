@@ -7,3 +7,4 @@
 
 .archive{display:flex;gap:10px;align-items:center}.archive input{width:20px;margin:0;height:20px}.pump .tag{font-size:10px}.sample{overflow-wrap:anywhere}
 .testnet{background:#d8ffad;font:600 13px Menlo,monospace;text-align:center;padding:12px;border-radius:12px;margin-top:12px}select{padding:10px;font:inherit;margin:8px;border:1px solid;border-radius:10px}#clock{display:block;background:#d8ffad;padding:18px;border-radius:14px}dialog small,.box,details{overflow-wrap:anywhere}
+.hero h1.pitch{font-size:clamp(34px,5.2vw,78px);letter-spacing:-.065em;line-height:1.01}#progress details[open] summary{color:var(--blue)}@media(max-width:700px){.hero h1.pitch{font-size:clamp(32px,10vw,58px)}header nav{flex-wrap:wrap;justify-content:center}header{height:auto;min-height:92px;padding:12px 0}}

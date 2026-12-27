@@ -21,7 +21,7 @@ async function settle(db,time,call){
  const due=c.ready&&time>=c.ready&&c.ready<=c.expires
  finalize(db,c,time,due?await balances(c,call):null)
 }
-async function snapshot(store,mint,now,call){
+export async function snapshot(store,mint,now,call){
  return update(store,mint,db=>settle(db,now(),call))
 }
 async function mapLimit(items,fn){
@@ -31,7 +31,17 @@ async function mapLimit(items,fn){
  }))
  return out
 }
-export function createHandler({open=storage,now=Date.now,call=rpc}={}){
+export async function scheduleRound(c,now,send){
+ const data={mint:c.mint,network}
+ await Promise.all([c.at+900000,c.expires].map(at=>send('otr-check',data,{
+  delaySeconds:Math.max(1,Math.ceil((at-now())/1000)),retentionSeconds:172800
+ })))
+}
+async function enqueue(c,now){
+ const {send}=await import('@vercel/queue')
+ await scheduleRound(c,now,send)
+}
+export function createHandler({open=storage,now=Date.now,call=rpc,schedule=enqueue}={}){
  return async function handler(req,res){
  res.setHeader('Cache-Control','no-store')
  const send=x=>res.status(200).json(x)
@@ -105,6 +115,10 @@ export function createHandler({open=storage,now=Date.now,call=rpc}={}){
    fresh=true
    return true
   })
+  if(fresh){
+   try{await schedule(db.claims.at(-1),now)}
+   catch{console.error('OTR scheduling failed. Read-triggered checks remain enabled.',mint)}
+  }
   if(mirror&&fresh){
    let result
    try{result=await archive({...db.claims.at(-1),profile:p},await turboClient(store))}catch{result={state:'unconfirmed'}}
@@ -138,6 +152,7 @@ export function createHandler({open=storage,now=Date.now,call=rpc}={}){
   demand(action!=='withdraw'||old&&old.action!=='withdraw','No ballot to withdraw')
   if(old&&action!=='withdraw'&&old.action==='withdraw')demand(at-old.at>=10000,'Wait ten seconds before signing again')
   admit(db,c,{...e,at})
+  if(isOpen(c)&&c.ready&&at>=c.ready)await settle(db,at,call)
   return true
  })
  demand(!closed,'Voting has closed')

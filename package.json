@@ -15,7 +15,8 @@
     "bs58": "4.0.1",
     "tweetnacl": "1.0.3",
     "esbuild": "0.28.2",
-    "@ardrive/turbo-sdk": "2.2.0"
+    "@ardrive/turbo-sdk": "2.2.0",
+    "@vercel/queue": "0.12.1"
   },
   "devDependencies": {
     "playwright-core": "1.55.0",
