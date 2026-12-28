@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto'
+import {manifest} from './protocol.mjs'
 import {build} from 'esbuild'
 import fs from 'node:fs'
 await build({entryPoints:['client.mjs'],bundle:true,minify:true,outfile:'public/app.js',inject:['buffer.mjs'],define:{'process.env.NODE_ENV':'"production"','global':'globalThis'}})
@@ -116,5 +117,15 @@ if(process.platform==='linux'){
  if(await p.locator('#list .proposal-card').count()!==5)throw Error('Recent cards missing')
  if(await p.evaluate(()=>document.body.scrollWidth>innerWidth))throw Error('Mobile proposal overflow')
  console.log('Mobile card scrolling, roadmap placement and recent banners passed')
+ const profile=manifest({mint:samples[0].mint,name:'Holding test',description:'QA',website:'https://example.org/',round:'e'.repeat(32)})
+ const revision=createHash('sha256').update(JSON.stringify(profile)).digest('hex')
+ await p.route('**/api/registry?id='+revision+'*',r=>r.fulfill({json:{...samples[0],id:revision,profile,network:'mainnet',holdMs:300000,waiting:1,flags:0,reports:0,clusters:[],eligibility:[{account:profile.mint,action:'endorse',eligibleAt:Date.now()+240000}]}}))
+ await p.goto('https://localhost/?network=mainnet#claim/'+revision)
+ const clock=p.locator('[data-wait]')
+ await clock.waitFor({timeout:5000})
+ const start=await clock.innerText()
+ await p.waitForFunction(t=>document.querySelector('[data-wait]')?.textContent!==t,start,{timeout:3500})
+ if(!/^\d:\d\d$/.test(start)||!await p.getByText(/Pending eligibility/).count())throw Error('Eligibility countdown missing')
+ console.log('Mobile pending eligibility countdown passed')
  }finally{await browser.close()}
 }

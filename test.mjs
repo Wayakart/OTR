@@ -60,7 +60,7 @@ test('rechecking at settlement rejects an exited holder',()=>{
  finalize(db,c,15*min,{lost:['w0'],slots:[42]})
  assert.equal(c.ready,null);assert.equal(status(c).verified,9)
 })
-test('ten new holders cannot substitute for five prior groups',()=>{
+test('legacy replay: ten new holders cannot substitute for five prior groups',()=>{
  const {c,add}=open()
  for(let i=0;i<10;i++)add(i,1,'endorse',{prior:i<4})
  assert.equal(c.ready,null)
@@ -89,7 +89,7 @@ test('one round at a time, expiry reopens the mint',()=>{
  finalize(db,c,c.expires)
  assert.equal(begin(db,next).id,'next')
 })
-test('three independent prior flags quarantine, linked reports only count once',()=>{
+test('legacy replay: three independent prior flags quarantine, linked reports only count once',()=>{
  const {c,db,add}=fill()
  finalize(db,c,15*min,{lost:[],slots:[90]})
  for(const i of [0,1,2])add(i,16*min,'flag',{tx:'batch'})
@@ -108,7 +108,8 @@ test('reject invalid links and misleading URLs',()=>{
  for(const website of ['javascript:alert(1)','https://me@example.com','https://127.0.0.1','http://example.com'])
  assert.throws(()=>manifest({round:'0'.repeat(32),mint:'x',name:'x',description:'x',website}))
 })
-for(const late of [false,true])test(late?'late tenth vote publishes in the same request':'public API lifecycle with synthetic RPC and concurrent writes',async()=>{
+for(const late of [false,true,'fresh'])test(late==='fresh'?'late buyer matures automatically at minute 35 with strict replay':late?'late tenth vote publishes in the same request':'public API lifecycle with synthetic RPC and concurrent writes',async()=>{
+ const jobs=[]
  let time=1700000000000,version=0,down=false
  const files=new Map(),keys=Array.from({length:13},()=>nacl.sign.keyPair())
  const accounts=keys.map(k=>bs58.encode(k.publicKey)),mint=accounts.at(-1)
@@ -126,7 +127,7 @@ for(const late of [false,true])test(late?'late tenth vote publishes in the same 
    case 'getTransaction':{
     if(arg.length>64)return {slot:100,meta:{err:null},transaction:{message:{accountKeys:[accounts[11],memo],instructions:[{accounts:[],programIdIndex:1,data:bs58.encode(Buffer.from(memoText(mint,id,true)))}]}}}
     const n=Number(arg.slice(1))
-    return {slot:n+1,meta:{err:null,postTokenBalances:[{accountIndex:1,owner:accounts[n],mint,uiTokenAmount:{amount:'1'}}]},transaction:{message:{accountKeys:[{pubkey:accounts[n]},{pubkey:'t'+n}],instructions:[]}}}
+    return {slot:n+1,blockTime:late==='fresh'&&n===9?1700001800:1699999000,meta:{err:null,postTokenBalances:[{accountIndex:1,owner:accounts[n],mint,uiTokenAmount:{amount:'1'}}]},transaction:{message:{accountKeys:[{pubkey:accounts[n]},{pubkey:'t'+n}],instructions:[]}}}
    }
    case 'getTokenAccountsByOwner':return {context:{slot:101},value:i<11?[{pubkey:'t'+i,account:a(i)}]:[]}
    case 'getSignaturesForAddress':return i>=0?[]:[{slot:Number(arg.slice(1))+1,signature:arg}]
@@ -135,7 +136,7 @@ for(const late of [false,true])test(late?'late tenth vote publishes in the same 
   }
  }
  let available=false
- const handler=createHandler({open:async()=>store,now:()=>time,call,schedule:async()=>{},
+ const handler=createHandler({open:async()=>store,now:()=>time,call,schedule:async()=>{},sendWake:async(...args)=>jobs.push(args),
   storeProfile:async()=>available?{state:'accepted',id:'a'.repeat(43)}:{state:'retry'}})
  async function invoke(body,query={},expect=200){
   let code,data
@@ -160,6 +161,27 @@ for(const late of [false,true])test(late?'late tenth vote publishes in the same 
  }
  await invoke(sign(11),{},400)
  await Promise.all(Array.from({length:late?9:10},(_,i)=>invoke(sign(i))))
+ if(late==='fresh'){
+  time+=30*min
+  const result=await invoke(sign(9))
+  assert.equal(result.status.waiting,1)
+  assert.equal(result.status.verified,9)
+  assert.equal(result.status.nextEligibility,time+5*min)
+  assert.equal(jobs.length,1)
+  assert.equal(jobs[0][1].mint,mint)
+  assert.equal(jobs[0][2].delaySeconds,300)
+  time+=5*min-1
+  assert.deepEqual(await invoke(null,{feed:'latest'}),[])
+  time++
+  const {snapshot}=await import('./api/registry.js')
+  await snapshot(store,mint,()=>time,call)
+  assert.equal(files.get('mints/'+mint).data.active,id)
+  const record=await invoke(null,{id})
+  assert.equal(record.waiting,0)
+  assert.equal(record.approvedAt,time)
+  assert.equal((await verifyChain(record,domain,call)).verified,10)
+  return
+ }
  if(late){
   time+=18*min
   const result=await invoke(sign(9))
@@ -191,7 +213,7 @@ for(const late of [false,true])test(late?'late tenth vote publishes in the same 
  const rec=await invoke(null,{id})
  assert.equal(replay(rec,domain,time).status,'active')
  assert.equal((await verifyChain(rec,domain,call)).status,'active')
- const bad=structuredClone(rec);bad.evidence[0].proof.prior=false
+ const bad=structuredClone(rec);bad.evidence[0].proof.since-=1000
  await assert.rejects(verifyChain(bad,domain,call))
  const approved=await terminal(waiting.state)
  assert.equal(approved.state.profile.revision,id)
@@ -422,4 +444,91 @@ test('Turnstile rejects unchecked writes before storage, while config stays publ
  assert.throws(()=>gate.check(vote,domain,network,base.time+300000))
  await invoke(vote)
  assert.equal(opens,1)
+})
+
+import {heldSince} from './chain.mjs'
+import {due,checkedVotes} from './protocol.mjs'
+function timedRound(){
+ const db={claims:[],log:[]},c=begin(db,{id:'round',mint:'mint',holdMs:rules.hold,at:0})
+ const add=(i,at,since,action='endorse')=>admit(db,c,{account:'w'+i,id:c.id,mint:c.mint,time:at,at,action,
+  proof:{since,observed:1,peers:[],token:'t'+i,tx:'tx'+i,slot:i+1}})
+ const check=(at,changes={})=>finalize(db,c,at,{holdings:checkedVotes(c,at).map(v=>({
+  account:v.account,slot:200,since:v.account in changes?changes[v.account]:v.proof.since}))})
+ return {db,c,add,check}
+}
+test('ten fresh holders wait five minutes and still respect the review window',()=>{
+ const {db,c,add,check}=timedRound()
+ for(let i=0;i<10;i++)add(i,min,min)
+ assert.equal(status(c).verified,0)
+ assert.equal(status(c).waiting,10)
+ assert.equal(due(c,6*min-1),false)
+ check(6*min)
+ assert.equal(status(c).verified,10)
+ assert.equal(c.ready,15*min)
+ assert.equal(db.active,undefined)
+ check(15*min,{w1:13*min,w2:null})
+ assert.equal(status(c).verified,8)
+ assert.equal(status(c).waiting,1)
+ assert.equal(c.ready,null)
+ add(2,16*min,16*min)
+ check(18*min,{w1:13*min})
+ assert.equal(status(c).verified,9)
+ check(21*min,{w1:13*min})
+ assert.equal(db.active,c.id)
+})
+test('pending flags can be withdrawn, mature automatically, and quarantine after approval',()=>{
+ const {db,c,add,check}=timedRound()
+ for(let i=0;i<10;i++)add(i,1,-5*min)
+ check(15*min)
+ for(let i=10;i<13;i++)add(i,16*min,16*min,'flag')
+ assert.equal(status(c).reports,0)
+ assert.equal(db.active,c.id)
+ check(21*min)
+ assert.equal(c.closed,'quarantined')
+ assert.equal(db.active,null)
+ const other=timedRound()
+ other.add(1,1,0,'flag')
+ other.add(1,2,0,'withdraw')
+ assert.equal(status(other.c).waiting,0)
+ assert.equal(due(other.c,6*min),false)
+})
+test('a delayed job may settle on-time eligibility but never extend the deadline',()=>{
+ for(const delta of [0,1]){
+  const {db,c,add,check}=timedRound()
+  for(let i=0;i<10;i++)add(i,56*min,55*min+delta)
+  if(delta)finalize(db,c,61*min)
+  else check(61*min)
+  assert.equal(c.closed,delta?'expired':'active')
+ }
+})
+test('history retains partial sells, resets on rebuy and fails closed on missing evidence',async()=>{
+ const amounts=[0,10,6,0,4]
+ const call=async(method,sig)=>{
+  if(method==='getSignaturesForAddress')return amounts.slice(1).map((_,i)=>({slot:i+1,signature:i+1})).reverse()
+  const balances=i=>[{accountIndex:0,owner:'W',mint:'M',uiTokenAmount:{amount:String(amounts[i])}}]
+  return {slot:sig,blockTime:1000+sig*30,meta:{preTokenBalances:balances(sig-1),postTokenBalances:balances(sig)},transaction:{message:{accountKeys:[{pubkey:'T'}]}}}
+ }
+ const since=()=>heldSince('T','W','M',5,1150000,call)
+ assert.equal(await since(),1120000)
+ amounts.pop()
+ assert.equal(await since(),null)
+ amounts.pop()
+ assert.equal(await since(),1030000)
+ await assert.rejects(heldSince('T','W','M',5,1150000,async()=>[]))
+})
+
+test('unchanged history reuses evidence, while a newer purchase restarts eligibility',async()=>{
+ const {recheckSince}=await import('./chain.mjs')
+ const v={account:'W',proof:{token:'T',latest:'first',since:1000000}}
+ let latest='first',reads=0
+ const call=async method=>{
+  if(method==='getSignaturesForAddress')return [{slot:5,signature:latest}]
+  reads++
+  return {slot:5,blockTime:1300,meta:{preTokenBalances:[],postTokenBalances:[{accountIndex:0,owner:'W',mint:'M',uiTokenAmount:{amount:'1'}}]},transaction:{message:{accountKeys:[{pubkey:'T'}]}}}
+ }
+ assert.equal(await recheckSince(v,'M',6,1320000,call),1000000)
+ assert.equal(reads,0)
+ latest='rebuy'
+ assert.equal(await recheckSince(v,'M',6,1320000,call),1300000)
+ assert.equal(reads,1)
 })

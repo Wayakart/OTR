@@ -15,8 +15,8 @@ export function manifest(p){
 }
 
 // Pure decision rules shared by the collector and independent replay.
-export const rules=Object.freeze({min:10,prior:5,pending:3,flags:3,window:900000,expiry:3600000})
-export function groups(votes){
+export const rules=Object.freeze({min:10,hold:300000,pending:3,flags:3,window:900000,expiry:3600000})
+export function groups(votes,modern=false){
  const parent=new Map(votes.map(e=>[e.account,e.account]))
  function root(a){
   while(parent.get(a)!==a){parent.set(a,parent.get(parent.get(a)));a=parent.get(a)}
@@ -50,35 +50,43 @@ export function groups(votes){
   sets.get(id).push(e)
  }
  return [...sets].map(([group,members])=>({group,accounts:members.map(m=>m.account).sort(),
-   prior:members.some(m=>m.proof.prior),flag:members.some(m=>m.action==='flag'&&m.proof.prior),
+   prior:members.some(m=>m.proof.prior),flag:members.some(m=>m.action==='flag'&&(modern||m.proof.prior)),
    support:members.some(m=>m.action==='endorse'),priorSupport:members.some(m=>m.action==='endorse'&&m.proof.prior)}))
 }
 export const isOpen=c=>!!c&&!c.closed
 export function tally(c){
  const votes=Object.values(c.ballots).filter(e=>e.action!=='withdraw'&&!e.invalid)
- const clusters=groups(votes),ok=clusters.filter(g=>g.support&&!g.flag)
+ const eligible=votes.filter(e=>!e.pending)
+ const clusters=groups(eligible,!!c.holdMs),ok=clusters.filter(g=>g.support&&!g.flag)
  return {signatures:votes.filter(e=>e.action==='endorse').length,verified:ok.length,
-  prior:ok.filter(g=>g.priorSupport).length,flags:votes.filter(e=>e.action==='flag').length,
+  ...(c.holdMs?{waiting:votes.length-eligible.length,nextEligibility:nextEligibility(c)}:{prior:ok.filter(g=>g.priorSupport).length}),flags:votes.filter(e=>e.action==='flag').length,
   reports:clusters.filter(g=>g.flag).length,clusters}
+}
+export function waiting(c){
+ if(!c.holdMs||c.closed&&c.closed!=='active')return []
+ return Object.values(c.ballots).filter(v=>v.pending&&!v.invalid&&(!c.closed||v.action==='flag'))
+}
+export function nextEligibility(c){
+ return waiting(c).reduce((n,v)=>Math.min(n??Infinity,v.eligibleAt),null)
 }
 export function status(c){
  const {mint,id,at,ready,expires,closed,approvedAt}=c
  const {clusters,...counts}=tally(c)
- return {mint,id,at,ready,expires,approvedAt,...counts,status:closed||(counts.verified>=rules.pending?'pending':'submitted')}
+ return {mint,id,at,ready,expires,approvedAt,holdMs:c.holdMs,...counts,status:closed||(counts.verified>=rules.pending?'pending':'submitted')}
 }
 export function notify(db,c,kind,at){
  db.log.push({mint:c.mint,id:c.id,seq:db.log.length+1,kind,at})
 }
-export function refresh(db,c,at){
+export function refresh(db,c,at,checked=false){
  const t=tally(c)
- if(t.reports>=rules.flags){
+ if(t.reports>=rules.flags&&(!c.holdMs||checked)){
   if(db.active===c.id)db.active=null
   c.closed='quarantined'
   notify(db,c,'quarantined',at)
   return
  }
  if(!isOpen(c))return
- const qualified=t.verified>=rules.min&&t.prior>=rules.prior
+ const qualified=t.verified>=rules.min&&(c.holdMs||t.prior>=5)
  if(!qualified)c.ready=null
  else if(!c.ready)c.ready=Math.max(c.at+rules.window,at)
  const stage=status(c).status
@@ -99,11 +107,61 @@ export function admit(db,c,e){
  if(e.action==='withdraw'&&(!old||old.action==='withdraw'))throw Error('No ballot to withdraw')
  if(old?.action===e.action&&!old.invalid)throw Error('Action already recorded')
  if(e.action!=='withdraw'&&!e.proof)throw Error('Missing holder evidence')
- c.ballots[e.account]=e
+ if(c.holdMs&&e.action!=='withdraw'){
+  const eligibleAt=e.proof.since+c.holdMs
+  if(c.holdMs!==rules.hold||!Number.isSafeInteger(eligibleAt))throw Error('Missing holding time')
+  c.ballots[e.account]={...e,eligibleAt,pending:eligibleAt>e.at}
+ }else c.ballots[e.account]=e
  c.history.push(e)
  refresh(db,c,e.at)
 }
+// A check can mature ballots, restart the timer after a sell/rebuy, or
+// invalidate a sold position. Never promote a ballot from the clock alone.
+export function due(c,at){
+ if(!c.holdMs||c.closed&&c.closed!=='active')return false
+ const next=nextEligibility(c)
+ return !!(next&&next<=at&&(c.closed||next<=c.expires)||
+  !c.closed&&c.ready&&c.ready<=at||tally(c).reports>=rules.flags)
+}
+function settleTimed(db,c,at,check){
+ if(c.closed&&c.closed!=='active')return
+ if(check){
+  if(!due(c,at))throw Error('Unexpected holding check')
+  const cutoff=c.closed?at:Math.min(at,c.expires)
+  const votes=checkedVotes(c,at)
+  if(check.holdings.length!==votes.length)throw Error('Incomplete holding check')
+  for(const [i,v] of votes.entries()){
+   const h=check.holdings[i]
+   if(h.account!==v.account||h.slot<v.proof.observed||!Number.isSafeInteger(h.slot))throw Error('Invalid snapshot')
+   if(h.since===null)c.ballots[v.account]={...v,invalid:true,pending:false}
+   else{
+    const eligibleAt=h.since+c.holdMs
+    if(!Number.isSafeInteger(eligibleAt))throw Error('Missing holding time')
+    c.ballots[v.account]={...v,eligibleAt,pending:eligibleAt>cutoff}
+   }
+  }
+  c.history.push({action:'check',at,holdings:check.holdings})
+  refresh(db,c,cutoff,true)
+  if(!c.closed&&c.ready&&c.ready<=cutoff){
+   activate(db,c,at)
+   return
+  }
+ }
+ if(!c.closed&&at>=c.expires){
+  if(!check&&due(c,at))throw Error('Holding check required')
+  c.closed='expired';notify(db,c,'expired',at)
+ }
+}
+export function checkedVotes(c,at){
+ const votes=Object.values(c.ballots).filter(v=>!v.invalid&&v.action!=='withdraw'&&(!c.closed||v.action==='flag'))
+ // During review, only fetch accounts whose timer elapsed. Any check that
+ // could publish or quarantine must revalidate all relevant accounts.
+ const matured=votes.filter(v=>v.pending&&v.eligibleAt<=at)
+ if((!c.closed&&at>=c.at+rules.window)||votes.filter(v=>v.action==='flag').length>=rules.flags)return votes
+ return matured
+}
 export function finalize(db,c,at,check){
+ if(c.holdMs)return settleTimed(db,c,at,check)
  if(!isOpen(c))return
  if(at>=c.expires&&(!c.ready||c.ready>c.expires)){
   c.closed='expired';notify(db,c,'expired',at);return
@@ -120,6 +178,9 @@ export function finalize(db,c,at,check){
   if(!c.closed&&at>=c.expires){c.closed='expired';notify(db,c,'expired',at)}
   return
  }
+ activate(db,c,at)
+}
+function activate(db,c,at){
  if(db.active){
   const previous=db.claims.find(v=>v.id===db.active)
   previous.closed='replaced';notify(db,previous,'replaced',at)

@@ -1,5 +1,5 @@
 import {challenge} from './challenge.mjs'
-import {wallet,checkAccount} from './connect.mjs'
+import {wallet,checkAccount,connected} from './connect.mjs'
 import {formFields} from './form.mjs'
 import {convert,sendArt,saveArt,clearArt} from './editor-media.mjs'
 import {roles,sizes} from './media.mjs'
@@ -40,8 +40,23 @@ function on(id,fn){const el=$('#'+id);el.onclick=async()=>{
 }}
 const link=(href,title,cls='light')=>'<a class="btn '+cls+'" href="'+href+'">'+title+'</a>'
 const page=(k,h,s)=>'<div class="narrow"><span class="label">'+k+'</span><h2>'+h+'</h2>'+s+'</div>'
-const priorRule='<p><strong>Who counts as a prior holder?</strong> At least 5 of the 10 groups must include an endorser with a positive token balance recorded before the proposal memo. There’s no minimum holding time. New buyers can help reach 10, but they can’t fill those 5 spots. OTR rechecks balances at approval. Linked wallets count together.</p>'
-const steps='<div class="band">'+[['01','Propose a CTO','Paste the CA and update the art and links. One Solana transaction records the proposal and covers any Arweave cost.'],['02','Holders vote','15 minutes minimum, one hour maximum. Ten estimated holder groups, five holding before the proposal. Free wallet signatures.'],['03','OTR indexes it','Once the time and vote thresholds are met, OTR checks balances and publishes automatically. Terminals can pull the update.']].map(([i,h,p])=>'<div><span class="label">/ '+i+'</span><h3>'+h+'</h3><p>'+p+'</p></div>').join('')+'</div>'
+const holdRule='<p><strong>Vote now. Hold for five minutes.</strong> You can buy after the proposal starts. Votes and flags count once the checked token account has held a positive balance for five continuous minutes. Time held before signing counts. No second signature is needed while you hold.</p><p>Selling out resets the clock. If OTR finds a zero balance, that vote drops out. Buy back and sign again. A partial sale is fine if the balance stays positive.</p>'
+function eligibilityMarkup(r){
+ if(!r.holdMs)return '<p>Legacy round · Five of ten groups must have held before the memo. Only prior groups can quarantine.</p>'
+ const rows=r.eligibility||[]
+ const own=rows.findIndex(v=>v.account===connected()?.address)
+ const render=(v,i)=>'<p><strong>'+(v.account===connected()?.address?'Your ':esc(v.account.slice(0,5))+'…'+esc(v.account.slice(-4))+' · ')+(v.action==='flag'?'flag':'vote')+'</strong> · Pending eligibility · <span data-wait="'+i+'"></span></p>'
+ const rest=rows.map((v,i)=>i===own?'':render(v,i)).join('')
+ return '<section id="eligibility" aria-label="Pending eligibility">'+(own>=0?render(rows[own],own):'')+(rows.length>3?'<details><summary>Pending signatures ('+rows.length+')</summary>'+rest+'</details>':rest)+'</section>'+holdRule
+}
+function renderTimers(r){
+ document.querySelectorAll('[data-wait]').forEach(el=>{
+  const at=r.eligibility[Number(el.dataset.wait)].eligibleAt
+  const seconds=Math.max(0,Math.ceil((at-Date.now())/1000))
+  el.textContent=r.status!=='active'&&at>r.expires?'Too late for this round':seconds?Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0'):'Checking balance…'
+ })
+}
+const steps='<div class="band">'+[['01','Propose a CTO','Paste the CA and update the art and links. One Solana transaction records the proposal and covers any Arweave cost.'],['02','Holders vote','15 minutes minimum, one hour maximum. 10 holder groups. Vote for free anytime. Each vote counts after five minutes of holding.'],['03','OTR indexes it','Once the time and vote thresholds are met, OTR checks balances and publishes automatically. Terminals can pull the update.']].map(([i,h,p])=>'<div><span class="label">/ '+i+'</span><h3>'+h+'</h3><p>'+p+'</p></div>').join('')+'</div>'
 function poster(n){
  let a=''
  for(let i=0;i<10;i++){
@@ -53,8 +68,8 @@ function poster(n){
 function routes(example=false){
  return '<section class="routes"><div class="method"><div class="row"><strong>Wallet message</strong><span class="tag">'+(example?'Demo':'Available')+'</span></div><p>Sign readable text with Phantom. No token transfer or voting fee.</p>'+btn(example?'Add demo endorsement':'Endorse with wallet',example?'plus':'endorse')+'</div><small class="soon">Pump callouts coming soon</small></section>'
 }
-const roadmap='<article id="progress"><span class="label">Open development / v0.4</span><h2>Roadmap</h2><p>One proposal per mint today. Pump voting and rival proposals are next.</p>'+[
- ['Now','Automatic CTO voting','Holders sign for free. Linked wallets count together. OTR checks balances again before indexing. Only approved links reach the terminal feed.'],
+const roadmap='<article id="progress"><span class="label">Open development / v0.5</span><h2>Roadmap</h2><p>One proposal per mint today. Pump voting and rival proposals are next.</p>'+[
+ ['Now','Automatic CTO voting','Holders sign for free, even if they just bought. Votes and flags count after five minutes of holding. Linked wallets count together. OTR checks balances again before indexing. Only approved links reach the terminal feed.'],
  ['Next 01','Vote with a Pump callout','Verify the author’s wallet, holdings and exact proposal. Handle deleted posts and count a holder only once across Pump and wallet votes.'],
  ['Next 02','Rival CTOs','Let another community challenge an open claim. Show both proposals without sending unapproved links to terminals. A qualifying challenge would open a one-hour vote with a two-thirds threshold and a public outcome.'],
  ['Planned','Stronger bundle detection','Compare wallet histories with external cluster data such as Bubblemaps. Test both missed bundles and false matches from exchanges. Keep the core vote independent of paid providers.'],
@@ -66,16 +81,16 @@ const roadmap='<article id="progress"><span class="label">Open development / v0.
  ].map(([a,b,c],i)=>'<details'+(i===1||i===2||b==='Growth expenses'?' open':'')+'><summary><span class="tag">'+a+'</span>'+b+'</summary><p>'+c+'</p></details>').join('')+'</article>'
 function home(){app.innerHTML='<div class="hero"><div><span class="label">✳ &nbsp; Open Token Registry / Solana</span><h1 class="pitch">Decentralized<br><b>CTO proposals</b><br>on an open source index.</h1><p>Holders vote for at least 15 minutes. Once the threshold holds and balances check out, OTR indexes the update automatically.</p><div class="actions">'+link('#registry','Propose a CTO ↗','blue')+link('#demo','Try the demo')+'</div><small>One proposal per mint · No listing fee · Single relay pilot</small></div><a href="#demo">'+poster(8)+'</a></div>'+steps+liveSection+roadmap;liveCards()}
 function demo(n=8,methods=false,scene='vote'){
- const db={claims:[],log:[]},c=begin(db,{id:'demo',mint:'PIXEL',at:0})
+ const db={claims:[],log:[]},c=begin(db,{id:'demo',mint:'PIXEL',at:0,holdMs:300000})
  for(let k=0;k<n;k++){
   const bundle=scene==='linked'
   admit(db,c,{account:'holder'+k,action:'endorse',mint:'PIXEL',id:'demo',time:1,at:1000,
-   proof:{peers:[],slot:100*k,tx:bundle?'shared':'tx'+k,token:'token'+k,prior:k<5}})
+   proof:{peers:[],slot:100*k,tx:bundle?'shared':'tx'+k,token:'token'+k,since:-300000}})
  }
- if(scene==='terminal')finalize(db,c,900000,{slots:[123],lost:[]})
+ if(scene==='terminal')finalize(db,c,900000,{holdings:Object.keys(c.ballots).map(account=>({account,slot:2000,since:-300000}))})
  const r=status(c),qualified=!!r.ready,live=r.status==='active',linked=scene==='linked'
  const headline=live?'Profile approved.':linked?'11 wallets, one group.':qualified?'Quorum reached.':'Back a takeover.'
- const details=live?'The simulated clock reached minute 15. The balance check passed. A terminal can now display the approved update.':linked?'These test wallets share one distribution transaction. They count together. A terminal gets no links.':qualified?'Five groups held before the proposal. At minute 15, OTR checks balances and indexes the update automatically.':'Try two more endorsements, then see the update reach a terminal. The same voting rules run here with example data.'
+ const details=live?'The simulated clock reached minute 15. The balance check passed. A terminal can now display the approved update.':linked?'These test wallets share one distribution transaction. They count together. A terminal gets no links.':qualified?'Ten groups have held for five minutes each. At minute 15, OTR checks balances and indexes the update automatically.':'Try two more endorsements, then see the update reach a terminal. The same voting rules run here with example data.'
  const extra=live?'<section class="box"><span class="label">Demo terminal / approved</span><h3>$PIXEL</h3><p>example.org · Community page</p><small>Events · '+db.log.map(e=>e.kind).join(' → ')+'</small></section>':''
  app.innerHTML='<div class="grid"><div><span class="label">Interactive example / $PIXEL</span><h2>'+headline+'</h2><p>'+details+'</p><div class="actions">'+btn(live||linked?'Restart demo':qualified?'See automatic indexing':'Vote with wallet','choose')+(!linked?btn('Test 11 linked wallets','bundle','light'):'')+link('#registry','Registry')+'</div><small>Simulation only · No wallet or transaction</small></div>'+poster(r.verified)+'</div>'+extra+'<div id="choices">'+(qualified||linked?'':routes(true))+'</div>'+steps
  on('choose',()=>live||linked?demo():qualified?demo(10,false,'terminal'):$('#choices').scrollIntoView())
@@ -276,28 +291,29 @@ async function claim(id){
  const r=await get('?id='+encodeURIComponent(id)),p=manifest(r.profile)
  if(location.hash!=='#claim/'+id)return
  const open=['submitted','pending'].includes(r.status)
- const countdown=open?'<strong id="clock"></strong><p id="deadline"></p>':''
+ const countdown=(open||r.eligibility?.length)?'<strong id="clock"></strong><p id="deadline"></p>':''
  const tools=open?routes()+btn('Withdraw vote or flag','withdraw','light'):''
  const canFlag=open||r.status==='active'
  if(await digest(p)!==id)throw Error('Proposal hash mismatch')
  const src=k=>p[k]?.sha256?scoped('/api/registry?id='+id+'&image='+k+'&preview=1&original=1'):p[k]
- app.innerHTML=page('Untrusted submission / '+esc(r.status),esc(p.name),'<small>'+esc(p.mint)+'</small><div class="box">'+(p.header?'<img alt="Submitted banner" src="'+src('header')+'">':'')+(p.icon?'<img alt="Submitted logo" width="72" src="'+src('icon')+'">':'')+'<p>'+esc(p.description)+'</p><small>Proposed destinations · Treat as untrusted<br>'+esc(p.website)+'<br>'+esc(p.social)+'</small></div><div class="num">'+r.verified+' / 10</div><p>Estimated holder groups · '+r.signatures+' raw endorsements · '+r.prior+' / 5 prior groups · '+r.reports+' / 3 prior groups reporting</p>'+priorRule+countdown+tools+'<div class="actions">'+(canFlag?btn('Flag','flag','light'):'')+btn('Share','share','light')+'</div><p>Messages and wallet addresses are public. Flagging replaces your vote. Three prior groups can quarantine the profile. Approval locks voting.</p><div class="actions">'+link('/api/registry?id='+id,'Evidence ↗')+link('#registry/'+p.mint,'History')+'</div>')
+ app.innerHTML=page('Untrusted submission / '+esc(r.status),esc(p.name),'<small>'+esc(p.mint)+'</small><div class="box">'+(p.header?'<img alt="Submitted banner" src="'+src('header')+'">':'')+(p.icon?'<img alt="Submitted logo" width="72" src="'+src('icon')+'">':'')+'<p>'+esc(p.description)+'</p><small>Proposed destinations · Treat as untrusted<br>'+esc(p.website)+'<br>'+esc(p.social)+'</small></div><div class="num">'+r.verified+' / 10</div><p>Estimated holder groups · '+r.signatures+' raw endorsement'+(r.signatures===1?'':'s')+' · '+(r.waiting||0)+' awaiting eligibility · '+r.flags+' signed report'+(r.flags===1?'':'s')+' · '+r.reports+' / 3 groups reporting</p>'+eligibilityMarkup(r)+countdown+tools+'<div class="actions">'+(canFlag?btn('Flag','flag','light'):'')+btn('Share','share','light')+'</div><p>Messages and wallet addresses are public. Flagging replaces your vote. Three eligible groups can quarantine the profile. Approval locks voting.</p><div class="actions">'+link(scoped('/api/registry?id='+id),'Evidence ↗')+link('#registry/'+p.mint,'History')+'</div>')
  if(r.network!==network)throw Error('Network changed. Reload.')
  if(r.clusters.length){
-  $('.num').insertAdjacentHTML('beforebegin','<details><summary>How these votes count</summary><p>Groups are estimates based on on-chain activity. Missing history can reduce the prior count.</p>'+r.clusters.map((g,i)=>'<p>Group '+(i+1)+' · '+(g.flag?'Report':g.support?'Support':'Flag')+(g.prior?' · Prior':'')+'<br><small>'+g.accounts.map(esc).join('<br>')+'</small></p>').join('')+'</details>')
+  $('.num').insertAdjacentHTML('beforebegin','<details><summary>How these votes count</summary><p>Groups are estimates based on on-chain activity. Pending signatures are excluded until eligibility is verified.</p>'+r.clusters.map((g,i)=>'<p>Group '+(i+1)+' · '+(g.flag?'Report':g.support?'Support':'Flag')+(g.prior?' · Prior':'')+'<br><small>'+g.accounts.map(esc).join('<br>')+'</small></p>').join('')+'</details>')
  }
- if(open){
+ if(open||r.eligibility?.length){
   let tick=0
   const show=()=>{
    if(location.hash!=='#claim/'+id||!$('#clock'))return
+   renderTimers(r)
    const remaining=r.expires-Date.now()
    const left=Math.max(0,Math.ceil(((r.ready||r.at+900000)-Date.now())/1000))
-   $('#clock').textContent=left?(r.ready?'Automatic check in ':'Minimum review time left ')+Math.floor(left/60)+'m '+left%60+'s':r.ready?'Checking balances…':remaining>0?'Voting closes in '+Math.floor(remaining/60000)+'m '+Math.floor(remaining/1000)%60+'s':'Voting closed · refreshing result'
-   $('#deadline').textContent='Voting deadline '+new Date(r.expires).toLocaleString()+'. Late votes count immediately after the 15-minute minimum.'
+   $('#clock').textContent=!open?'':left?(r.ready?'Automatic check in ':'Minimum review time left ')+Math.floor(left/60)+'m '+left%60+'s':r.ready?'Checking balances…':remaining>0?'Voting closes in '+Math.floor(remaining/60000)+'m '+Math.floor(remaining/1000)%60+'s':'Voting closed · refreshing result'
+   $('#deadline').textContent=!open?'':'Voting deadline '+new Date(r.expires).toLocaleString()+'. Votes must qualify by this deadline. Longer-term holders can vote immediately.'
    refreshTimer=setTimeout(async()=>{
     if(++tick%15===0&&!dlg.open&&!app.querySelector('#endorse:disabled,#flag:disabled,#withdraw:disabled')){
      try{const rows=await get('?mint='+p.mint);const latest=rows.find(x=>x.id===id)
-      if(latest&&['status','signatures','prior','reports','verified','ready','flags'].some(k=>r[k]!==latest[k])){await claim(id);return}
+      if(latest&&['status','signatures','nextEligibility','waiting','reports','verified','ready','flags'].some(k=>r[k]!==latest[k])){await claim(id);return}
      }catch{$('#deadline').textContent='Refresh delayed. Retrying…'}
     }
     show()
@@ -348,9 +364,9 @@ function route(){
  if(k==='demo')return demo()
  if(k==='methods')return demo(8,true)
  if(k==='roadmap')return app.innerHTML=page('Open Token Registry','What comes next?',roadmap)
- if(k==='proposal')return app.innerHTML=page('Voting rules','One mint. One vote.',steps+priorRule+'<article><h3>How it works</h3><p>Three groups make an update pending. Ten groups must endorse it, including five that held before the memo. If quorum arrives early, the update waits until minute 15. After 15 minutes, qualifying proposals publish as soon as balances are verified. If the threshold is still unmet one hour after registration, the proposal expires and anyone can start again. No reviewer signs off.</p><p>OTR estimates groups from shared transactions, token transfers and closely timed wallet activity. This can miss links or group unrelated traders. Three independent prior groups reporting bad links quarantine the update.</p><p>A new vote leaves the last approved profile in place. This pilot collects signatures on one relay. Anyone can replay them.</p>'+link('#roadmap','Roadmap ↗')+'</article>')
- if(k==='api')return app.innerHTML=page('Terminal integration','Index approved links.','<p>Poll the latest snapshot. Replace cached records on success only. Recent updates cover 24 hours. The CTO feed includes claimDate. Use the status API to surface pending counts without links. Treat raw profiles as untrusted.</p>'+['/token-profiles/latest/v1','/token-profiles/recent-updates/v1','/community-takeovers/latest/v1','/api/registry','/v1/events'].map(s=>'<a href="'+scoped(s)+'"><pre>GET '+scoped(s)+'</pre></a>').join('')+'<p>Replay per mint using the last seq. On approved, replaced or quarantined, refresh the snapshot.</p><pre>GET /v1/events?mint={mint}&amp;after={seq}</pre><pre>GET /v1/solana/{mint}</pre>')
- if(k==='source')return app.innerHTML=page('Apache 2.0 / v0.4','Open by design.','<p>Review the rules, implementation and tests. This pilot has no automatic creator privileges. Wallet grouping uses public heuristics. <a class="text" href="https://github.com/Wayakart/OTR">View Wayakart/OTR on GitHub ↗</a></p>'+['README.md','cluster.mjs','SECURITY.md','indexer.mjs','devnet-test.mjs','protocol.mjs','archive.mjs','payment.mjs','media.mjs','media-store.mjs','editor-media.mjs','pump.mjs','chain.mjs','store.mjs','voting-store.mjs','replay.mjs','api/registry.js','api/settle.js','client.mjs','connect.mjs','form.mjs','test.mjs','public/index.html','public/style.css','build.mjs','buffer.mjs','vercel.json','package.json','LICENSE'].map(f=>'<a class="item" href="/source/'+f.replace('/','-')+'.txt">'+f+' ↗</a>').join(''))
+ if(k==='proposal')return app.innerHTML=page('Voting rules','One proposal per mint.',steps+holdRule+'<article><h3>How it works</h3><p>Three groups make an update pending. Ten eligible groups must endorse it. Buy at minute 30 and sign right away, and your vote can count at minute 35. If quorum arrives early, the update waits until minute 15. After 15 minutes, qualifying proposals publish as soon as balances are verified. If the threshold is still unmet one hour after registration, the proposal expires and anyone can start again. No reviewer signs off.</p><p>OTR estimates groups from shared transactions, token transfers and closely timed wallet activity. This can miss links or group unrelated traders. Three independent eligible groups reporting bad links quarantine the update.</p><p>A new vote leaves the last approved profile in place. This pilot collects signatures on one relay. Anyone can replay them.</p>'+link('#roadmap','Roadmap ↗')+'</article>')
+ if(k==='api')return app.innerHTML=page('Terminal integration','Index approved links.','<p>Poll the latest snapshot. Replace cached records on success only. Recent updates cover 24 hours. The CTO feed includes claimDate. Use the status API to surface pending counts without links. The waiting field counts signatures awaiting five minutes of holding. Only verified groups count toward approval. Refresh at nextEligibility and wait for the approved feed. Treat raw profiles as untrusted.</p>'+['/token-profiles/latest/v1','/token-profiles/recent-updates/v1','/community-takeovers/latest/v1','/api/registry','/v1/events'].map(s=>'<a href="'+scoped(s)+'"><pre>GET '+scoped(s)+'</pre></a>').join('')+'<p>Replay per mint using the last seq. On approved, replaced or quarantined, refresh the snapshot.</p><pre>GET /v1/events?mint={mint}&amp;after={seq}</pre><pre>GET /v1/solana/{mint}</pre>')
+ if(k==='source')return app.innerHTML=page('Apache 2.0 / v0.5','Open by design.','<p>Review the rules, implementation and tests. This pilot has no automatic creator privileges. Wallet grouping uses public heuristics. <a class="text" href="https://github.com/Wayakart/OTR">View Wayakart/OTR on GitHub ↗</a></p>'+['README.md','turnstile.mjs','challenge.mjs','cluster.mjs','SECURITY.md','indexer.mjs','devnet-test.mjs','protocol.mjs','archive.mjs','payment.mjs','media.mjs','media-store.mjs','editor-media.mjs','pump.mjs','chain.mjs','store.mjs','voting-store.mjs','replay.mjs','api/registry.js','api/settle.js','client.mjs','connect.mjs','form.mjs','test.mjs','public/index.html','public/style.css','build.mjs','buffer.mjs','vercel.json','package.json','LICENSE'].map(f=>'<a class="item" href="/source/'+f.replace('/','-')+'.txt">'+f+' ↗</a>').join(''))
  home()
  }).catch(e=>alertBox('<h3>Couldn’t load this record</h3><p>'+esc(e.message)+'</p>'+link('#home','Home')))
 }

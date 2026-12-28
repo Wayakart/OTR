@@ -24,7 +24,7 @@ export async function collect(origin,mint,previous={seq:0},get,strict=false){
  }
  const rows=await get('/v1/solana/'+mint)
  assert.ok(Array.isArray(rows))
- next.pending=rows.filter(r=>r.status==='pending').map(({id,verified,prior,ready})=>({id,verified,prior,ready}))
+ next.pending=rows.filter(r=>r.status==='pending').map(({id,verified,waiting,ready,nextEligibility})=>({id,verified,waiting,ready,nextEligibility}))
  const live=rows.filter(r=>r.status==='active')
  assert.equal(live.length,next.approved?1:0)
  assert.equal(live[0]?.id,next.approved||undefined)

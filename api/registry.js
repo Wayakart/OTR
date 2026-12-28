@@ -4,8 +4,8 @@ import {roles,sizes} from '../media.mjs'
 import {ensureArchive,archiveLimit,quote} from '../archive.mjs'
 import {checkCallouts} from '../pump.mjs'
 import {createHash} from 'node:crypto'
-import {manifest,status,tally,begin,admit,finalize,isOpen,refresh} from '../protocol.mjs'
-import {address,demand,verify,holder,balances,prepare,receipt,checkMint,memoText,rpc} from '../chain.mjs'
+import {manifest,status,tally,rules,due,waiting,nextEligibility,begin,admit,finalize,isOpen,refresh} from '../protocol.mjs'
+import {address,demand,verify,holder,balances,holdingCheck,prepare,receipt,checkMint,memoText,rpc} from '../chain.mjs'
 import {storage,update,ballotWriter} from '../store.mjs'
 import {cluster,selectCluster,onCluster,mainnetEnabled} from '../cluster.mjs'
 const hash=p=>createHash('sha256').update(JSON.stringify(p)).digest('hex')
@@ -18,15 +18,46 @@ async function profile(store,id){
  return p
 }
 async function settle(db,time,call){
+ let changed=false
+ for(const claim of db.claims.filter(x=>x.holdMs&&(isOpen(x)||x.id===db.active))){
+  if(due(claim,time)){
+   finalize(db,claim,time,await holdingCheck(claim,time,call))
+   changed=true
+  }else if(isOpen(claim)&&time>=claim.expires)finalize(db,claim,time)
+ }
  const c=db.claims.at(-1)
- if(!isOpen(c))return
+ if(!isOpen(c)||c.holdMs)return changed
  refresh(db,c,time)
- if(!isOpen(c))return
- const due=c.ready&&time>=c.ready&&c.ready<=c.expires
- finalize(db,c,time,due?await balances(c,call):null)
+ if(!isOpen(c))return changed
+ const legacyDue=c.ready&&time>=c.ready&&c.ready<=c.expires
+ finalize(db,c,time,legacyDue?await balances(c,call):null)
+ return changed
 }
 export async function snapshot(store,mint,now,call){
- return update(store,mint,db=>settle(db,now(),call))
+ let prior
+ const db=await update(store,mint,db=>{
+  prior=deadlines(db)
+  return settle(db,now(),call)
+ })
+ await wake(db,prior,now)
+ return db
+}
+function deadlines(db){
+ return db.claims.flatMap(c=>{
+  const at=nextEligibility(c)
+  return at&&(c.closed||at<=c.expires)?[at]:[]
+ })
+}
+async function wake(db,prior,now,send){
+ if(!send&&!process.env.VERCEL)return
+ for(const at of deadlines(db)){
+  if(prior?.includes(at))continue
+  try{
+   send??=(await import('@vercel/queue')).send
+   await send('otr-check',{mint:db.mint,network:cluster()},{
+    delaySeconds:Math.max(1,Math.ceil((at-now())/1000)),retentionSeconds:172800})
+  }catch{console.error('OTR eligibility scheduling failed',db.mint)}
+ }
 }
 async function mapLimit(items,fn){
  const out=[];let j=0
@@ -45,7 +76,7 @@ async function enqueue(c,now){
  const {send}=await import('@vercel/queue')
  await scheduleRound(c,now,send)
 }
-export function createHandler({gate,open=storage,now=Date.now,call=rpc,schedule=enqueue,storeProfile=ensureArchive,price=quote}={}){
+export function createHandler({gate,sendWake,open=storage,now=Date.now,call=rpc,schedule=enqueue,storeProfile=ensureArchive,price=quote}={}){
  const writers={devnet:ballotWriter(),mainnet:ballotWriter()}
  return async function handler(req,res){
  res.setHeader('Cache-Control','no-store')
@@ -90,7 +121,7 @@ export function createHandler({gate,open=storage,now=Date.now,call=rpc,schedule=
    if(q.pump==='1')return send(await checkCallouts(c,process.env.PUMP_API_KEY))
    const ar=c.archive||(c.mirror?(await store.read('archives/'+c.id))?.data||{state:'requested'}:{state:'off'})
    const {ballots,history,...meta}=c
-   return send({...meta,...status(c),network,profile:p,archive:ar,pumpConfigured:!!process.env.PUMP_API_KEY,evidence:history,clusters:tally(c).clusters})
+   return send({...meta,...status(c),network,eligibility:waiting(c).map(({account,action,eligibleAt})=>({account,action,eligibleAt})),profile:p,archive:ar,pumpConfigured:!!process.env.PUMP_API_KEY,evidence:history,clusters:tally(c).clusters})
   }
   const mints=q.mint?[address(q.mint)]:await store.mints()
   const all=await mapLimit(mints,m=>snapshot(store,m,now,call))
@@ -165,7 +196,7 @@ export function createHandler({gate,open=storage,now=Date.now,call=rpc,schedule=
    demand(!isOpen(db.claims.at(-1)),'A vote is already open for this mint')
    demand(!db.claims.some(c=>c.id===id||c.slot>=slot),'Create a fresh proposal after the previous round')
    if(!await store.save(profileKey(id),p))await profile(store,id)
-   begin(db,{mint,id,tx:b.tx,slot,account,at:now(),mirror,archive,payment:payment&&{recipient:payment.recipient,lamports:payment.lamports,destination:payment.destination}})
+   begin(db,{holdMs:rules.hold,mint,id,tx:b.tx,slot,account,at:now(),mirror,archive,payment:payment&&{recipient:payment.recipient,lamports:payment.lamports,destination:payment.destination}})
    fresh=true
    return true
   })
@@ -185,16 +216,17 @@ export function createHandler({gate,open=storage,now=Date.now,call=rpc,schedule=
  demand(original,'Unknown vote')
  if(original.ballots[account]?.signature===signature)return send({ok:true,status:status(original)})
  demand(isOpen(original)||original.closed==='active'&&action==='flag','Voting has closed')
- if(action!=='withdraw')e.proof=await holder(account,original,call)
- let closed=false
+ if(action!=='withdraw')e.proof=await holder(account,original,call,now())
+ let closed=false,prior
  const db=await writeBallot(store,mint,async db=>{
   closed=false
+  prior=deadlines(db)
   const c=db.claims.find(c=>c.id===id)
   if(c.ballots[account]?.signature===signature)return false
   const at=now()
   try{verify(e,domain,at)}catch(err){err.ballotRejection=true;throw err}
   await settle(db,at,call)
-  if(!isOpen(c)&&!(db.active===id&&action==='flag')){closed=true;return false}
+  if(!isOpen(c)&&!(db.active===id&&action==='flag')){closed=true;return true}
   const old=c.ballots[account]
   try{
    demand(!old||time>old.time,'Stale vote')
@@ -203,9 +235,10 @@ export function createHandler({gate,open=storage,now=Date.now,call=rpc,schedule=
   if(old&&action!=='withdraw'&&old.action==='withdraw')demand(at-old.at>=10000,'Wait ten seconds before signing again')
   }catch(err){err.ballotRejection=true;throw err}
   admit(db,c,{...e,at})
-  if(isOpen(c)&&c.ready&&at>=c.ready)await settle(db,at,call)
+  if(c.holdMs?due(c,at):isOpen(c)&&c.ready&&at>=c.ready)await settle(db,at,call)
   return true
  })
+ await wake(db,prior,now,sendWake)
  demand(!closed,'Voting has closed')
  return send({ok:true,seq:db.log.length,status:status(db.claims.find(c=>c.id===id))})
  }catch(e){

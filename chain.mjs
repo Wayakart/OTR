@@ -3,7 +3,7 @@ export {memo,memoText}
 import {PublicKey} from '@solana/web3.js'
 import bs58 from 'bs58'
 import nacl from 'tweetnacl'
-import {message} from './protocol.mjs'
+import {message,checkedVotes,rules} from './protocol.mjs'
 import {cluster} from './cluster.mjs'
 export {network} from './cluster.mjs'
 export function demand(ok,msg){if(!ok)throw Object.assign(Error(msg),{public:true})}
@@ -96,20 +96,20 @@ async function history(account,call,slot){
  }
  demand(false,'Historical window unavailable')
 }
-export async function holder(account,c,call=rpc){
+export async function holder(account,c,call=rpc,asOf=Date.now()){
  const {value,context}=await call('getTokenAccountsByOwner',account,{mint:c.mint},{...parsed,minContextSlot:c.slot})
  const owned=value.filter(t=>positive(t.account,c.mint,account))
  demand(owned.length,'No current balance for this mint')
  owned.sort((a,b)=>a.pubkey<b.pubkey?-1:a.pubkey>b.pubkey?1:0)
- return observations(account,c,owned[0].pubkey,context.slot,call)
+ return observations(account,c,owned[0].pubkey,context.slot,call,asOf)
 }
-export async function observations(account,c,token,observed,call=rpc){
+export async function observations(account,c,token,observed,call=rpc,asOf=Date.now()){
  const context={slot:observed}
  const [entries,wallet]=await Promise.all([history(token,call,context.slot),history(account,call,context.slot)])
  const rows=entries.filter(x=>!x.err&&x.slot<=context.slot)
  demand(rows.length,'Token history pending. Please retry.')
  // Latest successful pre-memo token snapshot. Never infer prior status from age.
- const before=rows.find(r=>r.slot<c.slot)
+ const before=!c.holdMs&&rows.find(r=>r.slot<c.slot)
  const source=rows.at(-1)
  const tx=await details(source.signature,call)
  demand(tx?.meta&&!tx.meta.err&&tx.slot===source.slot,'Missing token history. Retry.')
@@ -140,7 +140,9 @@ export async function observations(account,c,token,observed,call=rpc){
   const transfer=funding.transaction.message.instructions.find(i=>i.program==='system'&&i.parsed?.type==='transfer'&&i.parsed.info.destination===account)
   funder=transfer?.parsed.info.source||null
  }
- return {token,observed:context.slot,amount:out.uiTokenAmount.amount,prior,priorTx:before?.signature||null,tx:source.signature,slot:source.slot,payer:keys[0],peers:[...peers].sort(),funder,fundingTx:first?.signature||null}
+ const age=c.holdMs?{asOf,latest:rows[0].signature,since:await heldSince(token,account,c.mint,observed,asOf,call,rows,tx)}:{prior,priorTx:before?.signature||null}
+ if(c.holdMs)demand(age.since!==null,'No current balance for this mint')
+ return {token,observed:context.slot,amount:out.uiTokenAmount.amount,...age,tx:source.signature,slot:source.slot,payer:keys[0],peers:[...peers].sort(),funder,fundingTx:first?.signature||null}
 }
 // Historical SPL account state, reconstructed from the last successful
 // account transaction at or before the requested slot. No guessing on missing data.
@@ -164,4 +166,53 @@ export async function balances(c,call=rpc){
   r.value.forEach((a,j)=>{if(!positive(a,c.mint,batch[j].account))lost.push(batch[j].account)})
  }
  return {lost,slots}
+}
+
+// Scan backwards from a finalized snapshot. A zero, close or ownership
+// change breaks the streak. Truncation can delay credit, never extend it.
+export async function heldSince(token,account,mint,slot,asOf,call=rpc,entries,known){
+ const rows=entries??(await history(token,call,slot)).filter(r=>!r.err)
+ demand(rows.length,'Missing token history. Retry later.')
+ let since=null
+ for(const row of rows){
+  const tx=known&&row.signature===rows.at(-1).signature?known:await details(row.signature,call)
+  demand(tx?.meta&&!tx.meta.err&&tx.slot===row.slot&&Array.isArray(tx.meta.postTokenBalances),'Missing holding evidence. Retry later.')
+  const idx=tx.transaction.message.accountKeys.findIndex(k=>k.pubkey===token)
+  demand(idx>=0,'Invalid token history')
+  const positiveAt=list=>list?.some(b=>b.accountIndex===idx&&b.owner===account&&b.mint===mint&&BigInt(b.uiTokenAmount.amount)>0n)
+  if(!positiveAt(tx.meta.postTokenBalances))break
+  const stamp=tx.blockTime??row.blockTime
+  demand(Number.isSafeInteger(stamp)&&stamp>0,'Missing transaction time. Retry later.')
+  since=stamp*1000
+  if(since+rules.hold<=asOf||!positiveAt(tx.meta.preTokenBalances))break
+ }
+ return since
+}
+// Reuse the signed ballot's independently replayable observation only if
+// the most recent finalized successful transaction is still identical.
+export async function recheckSince(v,mint,slot,at,call=rpc){
+ const rows=(await history(v.proof.token,call,slot)).filter(r=>!r.err)
+ demand(rows.length,'Missing token history. Retry later.')
+ if(rows[0].signature===v.proof.latest)return v.proof.since
+ return heldSince(v.proof.token,v.account,mint,slot,at,call,rows)
+}
+export async function holdingCheck(c,at,call=rpc){
+ const votes=checkedVotes(c,at),holdings=[]
+ for(let i=0;i<votes.length;i+=100){
+  const batch=votes.slice(i,i+100)
+  const r=await call('getMultipleAccounts',batch.map(e=>e.proof.token),{...parsed,minContextSlot:Math.max(...batch.map(e=>e.proof.observed))})
+  demand(r.value.length===batch.length,'Incomplete holding snapshot')
+  const slot=r.context.slot
+  const shared=call===rpc&&!(cluster()==='devnet'?process.env.SOLANA_DEVNET_RPC_URL:process.env.SOLANA_RPC_URL)
+  const width=shared?1:3
+  for(let j=0;j<batch.length;j+=width){
+   if(shared&&j)await new Promise(resolve=>setTimeout(resolve,650))
+   holdings.push(...await Promise.all(batch.slice(j,j+width).map(async(v,k)=>{
+    const {account}=v
+    const since=positive(r.value[j+k],c.mint,account)?await recheckSince(v,c.mint,slot,at,call):null
+    return {account,slot,since}
+   })))
+  }
+ }
+ return {holdings}
 }
