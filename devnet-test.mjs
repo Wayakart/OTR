@@ -84,6 +84,8 @@ await p.locator('#endorse').waitFor({timeout:55000})
 await shot('Finalized on devnet and indexed')
 await p.click('#callout');await shot('Pump callout prepared without posting');await p.click('.close')
 await p.click('#endorse');await p.getByText(/No current balance/).waitFor();await shot('Non-holder endorsement rejected');await p.click('.close')
+await p.click('#connect')
+await p.getByRole('button',{name:'Disconnect'}).click()
 current=wallet
 await p.click('#endorse');await p.getByText(/1 raw endorsements?/).waitFor();await shot('Holder signature accepted')
 const id=p.url().split('/').pop()

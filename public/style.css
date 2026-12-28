@@ -12,3 +12,11 @@
 .netbar{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:6px 18px;padding:10px 14px;margin-top:12px;border-radius:12px;background:#e9ebff;color:#192392;font:13px/1.5 Menlo,monospace}
 .netbar.devnet{background:#d8ffad;color:#13240b}
 .netbar a{text-decoration:underline;text-underline-offset:3px;color:inherit}
+#connect{border-radius:30px;padding:12px 18px;white-space:nowrap;background:var(--blue);font-size:15px}
+#connect:hover{background:#171915}
+.wallet-options{display:grid;gap:10px}
+.wallet-modal p{overflow-wrap:anywhere}
+.wallet-modal [role=alert],.field-error{display:block;color:#b42318;font-size:14px;line-height:1.45;font-weight:600;margin:10px 0 18px}
+.field-error:empty,.wallet-modal [role=alert]:empty{display:none}
+input[aria-invalid=true],textarea[aria-invalid=true]{border:2px solid #b42318;outline-color:#b42318;margin-bottom:4px;background:#fff8f7}
+@media(max-width:980px){header{height:auto;flex-wrap:wrap;gap:12px;padding:14px 0}header nav{order:3;width:100%;display:flex;flex-wrap:wrap;gap:8px 16px;justify-content:center}#connect{font-size:14px;padding:11px 14px}header nav a{padding:5px 0}}

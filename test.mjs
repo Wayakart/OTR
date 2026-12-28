@@ -290,3 +290,19 @@ test('background checks at minute 15 and expiry contain no pending links',async(
  assert.deepEqual(jobs.map(j=>j.opts.delaySeconds),[900,3600])
  assert.deepEqual(jobs[0].data,{mint:'demo',network})
 })
+
+import {formFields} from './form.mjs'
+test('proposal input normalizes bare domains and X handles before review',()=>{
+ const {values,errors}=formFields({name:' Test ',description:'Test',website:' example.org ',social:'@example'})
+ assert.deepEqual(errors,{})
+ assert.equal(values.website,'https://example.org/')
+ assert.equal(values.social,'https://x.com/example')
+ assert.deepEqual(manifest({...values,mint:'mint',round:'a'.repeat(32)}).social,values.social)
+})
+test('proposal errors identify every bad input and keep optional links optional',()=>{
+ const raw={name:'',description:'  ',website:'not a link',social:'example.org'}
+ assert.deepEqual(Object.keys(formFields(raw).errors),Object.keys(raw))
+ for(const website of ['https://','javascript:alert(1)','https://user@example.com','http://example.com','127.0.0.1','a.com/#bad','example.local','https://xn--x.com','https://example.com:8080'])assert.ok(formFields({...raw,website}).errors.website)
+ assert.ok(!formFields({...raw,website:' ',social:'x.com/i/communities/123'}).errors.website)
+ assert.ok(formFields({...raw,website:'',social:''}).errors.social)
+})
