@@ -78,7 +78,7 @@ if(process.platform==='linux'){
  await p.getByRole('button',{name:'Phantom',exact:true}).click()
  await p.getByText('So11…1112',{exact:true}).waitFor()
  await p.goto('https://localhost/?network=mainnet#new/So11111111111111111111111111111111111111112')
- let prepares=0,checks=0,grant
+ let prepares=0,checks=0,grant,submittedProfile,attempts=0,finish=false
  await p.route('https://challenges.cloudflare.com/**',r=>r.fulfill({contentType:'application/javascript',body:"window.turnstile={render:(target,o)=>{if(o.sitekey==='test-key'&&o.action==='proposal')o.callback('test-token');return 1},remove(){}}"}))
  await p.route('**/api/registry**',async r=>{
   if(r.request().method()!=='POST')return r.fallback()
@@ -89,7 +89,13 @@ if(process.platform==='linux'){
    grant={id:b.id,account:b.account,proof:'test-proof-'+checks}
    return r.fulfill({json:{proof:grant.proof}})
   }
-  if(b.action!=='prepare')return r.fulfill({status:503,json:{error:'Temporary storage outage'}})
+  if(b.action!=='prepare'){
+   if(b.tx!=='mock-signed-receipt')throw Error('Receipt changed')
+   if(++attempts===1)return r.fulfill({status:409,json:{error:'Waiting for finality'}})
+   if(!finish)return r.fulfill({status:503,json:{error:'Temporary storage outage'}})
+   return r.fulfill({json:{ok:true,id:grant.id}})
+  }
+  submittedProfile=b.profile
   prepares++
   const id=createHash('sha256').update(JSON.stringify(b.profile)).digest('hex')
   if(grant?.id!==id||grant.account!==b.account||grant.proof!==b.proof)throw Error('Missing bound verification')
@@ -116,14 +122,27 @@ if(process.platform==='linux'){
  if(!review.includes('https://example.org/')||!review.includes('https://x.com/example')||!await p.locator('#pop img').count())throw Error('Incomplete corrected proposal')
  if(!review.includes('Estimated total')||review.includes('Check fee')||prepares!==2||checks!==2)throw Error('Unexpected submission flow')
  await p.click('#sendMemo')
- await p.locator('#receipt [role=alert]').waitFor()
- if(!await p.locator('#review').isDisabled())throw Error('Repeat payment enabled')
+ await p.getByText('Waiting for Solana to confirm your transaction…').waitFor()
+ if(await p.locator('#retry,#review,#resume,#sendMemo,dialog[open]').count()||!await p.locator('#receipt progress').isVisible())throw Error('Premature retry or repeat payment')
+ await p.locator('dialog[open] #retry').waitFor()
+ if(!await p.getByText('Temporary storage outage',{exact:true}).count())throw Error('Missing error message')
+ await p.click('dialog[open] .close')
+ await p.click('#showIssue')
+ await p.click('#retry')
+ await p.locator('dialog[open] #retry').waitFor()
+ if(attempts!==3)throw Error('Retry did not reuse the receipt')
  await p.reload()
  await p.getByRole('button',{name:'Resume without signing'}).waitFor()
  if(await p.locator('#review').count()||prepares!==2||checks!==2)throw Error('Receipt did not replace form')
  await p.click('#resume')
- await p.locator('#receipt [role=alert]').waitFor()
- console.log('Verification retry, Submit CTO and no-sign restored receipt passed')
+ await p.locator('dialog[open] #retry').waitFor()
+ finish=true
+ await p.route('**/api/registry?id='+grant.id+'*',r=>r.fulfill({json:{id:grant.id,network:'mainnet',profile:submittedProfile,mint:submittedProfile.mint,status:'submitted',at:Date.now(),expires:Date.now()+3600000,verified:0,signatures:0,flags:0,clusters:[],eligibility:[]}}))
+ await p.click('#retry')
+ await p.waitForURL(url=>url.hash==='#claim/'+grant.id)
+ await p.getByRole('heading',{name:'QA',exact:true}).waitFor()
+ if(await p.locator('dialog[open],#retry,#resume').count()||prepares!==2)throw Error('Retry controls after success')
+ console.log('Verification retry, Submit CTO, progress only, failure popup and receipt recovery passed')
  await p.setViewportSize({width:375,height:780})
  if(await p.evaluate(()=>document.querySelector('header').scrollWidth>innerWidth))throw Error('Mobile wallet overflow')
  console.log('Wallet, inline validation, artwork retention and mobile header passed')

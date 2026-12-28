@@ -29,15 +29,8 @@ const btn=(s,id,cls='blue')=>'<button class="'+cls+'" id="'+id+'">'+s+'</button>
 function on(id,fn){const el=$('#'+id);el.onclick=async()=>{
  el.disabled=true
  try{await fn()}catch(e){
-  if(id==='retry'){
-   const rec=$('#receipt')
-   if(rec){
-    let err=rec.querySelector('[role=alert]')
-    if(!err){err=document.createElement('p');err.className='field-error';err.setAttribute('role','alert');rec.prepend(err)}
-    err.textContent=e.message+' Retry indexing here without signing again.'
-   }
-  }else alertBox('<h3>Action paused</h3><p>'+esc(e.message)+'</p>')
- }finally{el.disabled=id==='review'&&!!$('#retry')}
+  alertBox('<h3>Action paused</h3><p>'+esc(e.message)+'</p>')
+ }finally{el.disabled=false}
 }}
 const link=(href,title,cls='light')=>'<a class="btn '+cls+'" href="'+href+'">'+title+'</a>'
 const page=(k,h,s)=>'<div class="narrow"><span class="label">'+k+'</span><h2>'+h+'</h2>'+s+'</div>'
@@ -185,26 +178,53 @@ function fieldError(el,msg=''){
 }
 const storageKey=mint=>'otr:receipt:'+network+':'+mint
 async function recover(payload){
- const rec=$('#receipt'),{tx,profile}=payload,roundId=await digest(profile),done=new Set()
- if($('#review'))$('#review').disabled=true
- rec.innerHTML='<p>Confirming Solana and uploading to Arweave. Retry here without signing again.</p><small>'+esc(tx)+'</small>'+btn('Retry indexing','retry')
- on('retry',async()=>{
-  if(sitekey&&!payload.proof)Object.assign(payload,await authorize('proposal',roundId,payload.account,$('#retry')))
-  for(let i=0;i<24;i++){
+ const {tx,profile}=payload,done=new Set()
+ const waits=new Map([
+  ['Waiting for finality','Waiting for Solana to confirm your transaction…'],
+  ['Waiting for storage credit','Waiting for the storage payment to clear…'],
+  ['Waiting for Arweave','Waiting for the Arweave upload to finish…']
+ ])
+ app.innerHTML=page('Signed proposal · '+network,'Submitting your CTO','<div id="receipt"><progress aria-label="Submitting your CTO"></progress><p role="status">Confirming your transaction and uploading your profile…</p><small>Transaction · '+esc(tx)+'</small></div>')
+ const rec=$('#receipt'),status=rec.querySelector('[role=status]')
+ scrollTo(0,0)
+ try{
+  const roundId=await digest(profile)
+  if(!rec.isConnected)return
+  if(sitekey&&!payload.proof)Object.assign(payload,await authorize('proposal',roundId,payload.account,status))
+  for(let i=0;i<24&&rec.isConnected;i++){
    try{
     await sendArt(roundId,payload,get,done)
+    status.textContent='Registering your proposal…'
     const {id}=await get('',payload)
+    if(id!==roundId)throw Error('Could not confirm the proposal ID.')
     if(roles.some(k=>profile[k]?.sha256))await clearArt(id).catch(()=>{})
     try{localStorage.removeItem(storageKey(profile.mint))}catch{}
-    location.hash='claim/'+id
+    if(rec.isConnected)location.hash='claim/'+id
     return
-   }catch(e){if(e.message.startsWith('Verification required'))delete payload.proof
-    if(!['Waiting for finality','Waiting for storage credit','Waiting for Arweave'].includes(e.message))throw e}
+   }catch(e){
+    if(e.message.startsWith('Verification required'))delete payload.proof
+    if(!waits.has(e.message))throw e
+    status.textContent=waits.get(e.message)
+   }
    await new Promise(r=>setTimeout(r,2500))
   }
-  throw Error('Still waiting. Retry indexing without signing.')
- })
- $('#retry').click()
+  throw Error('Confirmation is taking longer than expected.')
+ }catch(e){
+  if(!rec.isConnected)return
+  app.innerHTML=page('Signed proposal · '+network,'Submission paused','<p>Keep your transaction receipt. You can continue without signing again.</p><small>'+esc(tx)+'</small><div class="actions">'+btn('View details','showIssue','light')+'</div>')
+  const details=$('#showIssue')
+  const show=()=>{
+   alertBox('<h3>Submission paused</h3><p role="alert">'+esc(e.message)+'</p><p>Retry with the same transaction. No new signature or payment is needed.</p>'+btn('Retry','retry'))
+   on('retry',async()=>{
+    if(!details.isConnected||!dlg.open)return
+    dlg.close()
+    $('#pop').replaceChildren()
+    await recover(payload)
+   })
+  }
+  on('showIssue',show)
+  show()
+ }
 }
 const digest=async p=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(p)))),i=>i.toString(16).padStart(2,'0')).join('')
 function editor(mint){
@@ -294,7 +314,9 @@ function editor(mint){
   const result=await w.signAndSendTransaction(tx)
   const body={...request,tx:result.signature||result}
   try{localStorage.setItem(key,JSON.stringify(body))}catch{body.temporary=true}
+  if(!inputs.name.isConnected)return
   dlg.close()
+  $('#pop').replaceChildren()
   await recover(body)
  })
  }catch(e){
