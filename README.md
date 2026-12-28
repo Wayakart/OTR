@@ -83,3 +83,11 @@ The Linux build runs a Chromium demo including linked wallets and simulated term
 The voting screen supports signed wallet messages only. Optional PUMP_API_KEY enables a read-only code lookup. Neither a matching post nor a screenshot counts as a ballot. Pump voting, Fomo, rival rounds, creator authority, multiple independent relays and automatic memo discovery remain roadmap items. No Telegram step.
 
 Apache 2.0. See [SECURITY.md](SECURITY.md) before signing.
+
+### Bot checks and holder history
+
+Production requires a managed Cloudflare Turnstile widget for the public hostname. Set OTR_TURNSTILE_SECRET as a server-only production secret and OTR_TURNSTILE_SITEKEY to your public widget key (defaults to the OTR deployment key). Local and preview builds enable checks when the secret is set. Keep previews isolated from production storage. A missing production secret blocks writes. Browsing, terminal reads and scheduled checks never need a CAPTCHA.
+
+Before signing, the client exchanges a single-use token at the registry with action `challenge`, purpose `proposal`, `endorse`, `withdraw` or `flag`, account, proposal ID and timestamp. The server verifies the hostname and action with Cloudflare. It returns a proof scoped to this network, host, account, action and proposal. Pass the proof with each write. A vote proof also binds the signed timestamp and expires with that message. Keep proposal proofs with saved receipts so uploads can resume. A fresh challenge can restore access to an older receipt without a new payment. All signature and transaction checks still apply.
+
+Ten qualifying holder groups are required. At least five must have an endorser whose checked token account had a positive balance in the latest available successful snapshot from a slot before the proposal memo. The same slot does not qualify. There is no minimum holding duration or continuous ownership requirement. New holders can contribute to ten. The registry checks current balances again at approval. Grouping and CAPTCHA checks cannot establish unique human identities.

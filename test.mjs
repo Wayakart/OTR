@@ -376,3 +376,50 @@ test('confirmed allowance covers the complete test profile without a SOL transfe
  assert.equal(await onCluster('mainnet',()=>quote(store,'profile',[674,77666,45346],client)),null)
  await assert.rejects(onCluster('devnet',()=>quote(store,'profile',[674,77666,45346],async()=>({getFreeStatus:async()=>({bytesRemaining:70000})}))),/only free/)
 })
+
+import {turnstile} from './turnstile.mjs'
+test('Turnstile binds retries to the exact proposal, network, origin and account',async()=>{
+ const used=new Set()
+ const gate=turnstile('test','public',async(url,{body})=>{
+  assert.equal(url,'https://challenges.cloudflare.com/turnstile/v0/siteverify')
+  const token=body.get('response'),success=!used.has(token)
+  used.add(token)
+  return Response.json({success,hostname:domain,action:'proposal'})
+ })
+ const b={account:'a',id:'1'.repeat(64),purpose:'proposal',token:'once'}
+ const proof=await gate.issue(b,domain,network,1)
+ await assert.rejects(gate.issue(b,domain,network,1))
+ await assert.rejects(gate.issue({...b,token:'new',purpose:'flag',time:1},domain,network,1))
+ await assert.rejects(gate.issue({...b,token:'another'},'wrong.test',network,1))
+ const check=(change={},host=domain,net=network)=>gate.check({...b,action:'proposal',proof,...change},host,net,9999999)
+ check();check()
+ for(const change of [{id:'2'.repeat(64)},{account:'other'},{proof:null}])assert.throws(()=>check(change))
+ assert.throws(()=>check({},'other'))
+ assert.throws(()=>check({},domain,'other'))
+})
+test('Turnstile rejects unchecked writes before storage, while config stays public',async()=>{
+ const gate=turnstile('test','public',async()=>Response.json({success:true,hostname:domain,action:'endorse'}))
+ let opens=0
+ const handler=createHandler({gate,open:async()=>{opens++;throw Error('stop')}})
+ const id='1'.repeat(64),account=bs58.encode(nacl.sign.keyPair().publicKey)
+ const base={id,account,time:Date.now()}
+ async function invoke(body){
+  let code,data
+  await handler({method:body?'POST':'GET',headers:{host:domain,origin:'https://'+domain,'content-type':'application/json'},body,query:{config:'1'}},{setHeader(){},status(n){code=n;return this},json(x){data=x}})
+  return {code,data}
+ }
+ assert.equal((await invoke()).data.turnstile,'public')
+ for(const action of ['endorse','flag','withdraw','prepare','publish','part']){
+  const profile={mint:account,round:'2'.repeat(32),name:'Test',website:'https://example.org',description:'Test'}
+  assert.match((await invoke({...base,action,profile})).data.error,/Verification required/)
+ }
+ const {proof}=(await invoke({...base,action:'challenge',token:'ok',purpose:'endorse'})).data
+ const vote={...base,proof,action:'endorse'}
+ for(const change of [{action:'flag'},{action:'withdraw'},{time:base.time+1},{id:'2'.repeat(64)}])
+  assert.equal((await invoke({...vote,...change})).code,400)
+ assert.equal(opens,0)
+ gate.check(vote,domain,network,base.time)
+ assert.throws(()=>gate.check(vote,domain,network,base.time+300000))
+ await invoke(vote)
+ assert.equal(opens,1)
+})

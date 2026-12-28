@@ -1,3 +1,4 @@
+import {turnstile} from '../turnstile.mjs'
 import {part,prepareMedia,serve} from '../media-store.mjs'
 import {roles,sizes} from '../media.mjs'
 import {ensureArchive,archiveLimit,quote} from '../archive.mjs'
@@ -44,7 +45,7 @@ async function enqueue(c,now){
  const {send}=await import('@vercel/queue')
  await scheduleRound(c,now,send)
 }
-export function createHandler({open=storage,now=Date.now,call=rpc,schedule=enqueue,storeProfile=ensureArchive,price=quote}={}){
+export function createHandler({gate,open=storage,now=Date.now,call=rpc,schedule=enqueue,storeProfile=ensureArchive,price=quote}={}){
  const writers={devnet:ballotWriter(),mainnet:ballotWriter()}
  return async function handler(req,res){
  res.setHeader('Cache-Control','no-store')
@@ -54,8 +55,23 @@ export function createHandler({open=storage,now=Date.now,call=rpc,schedule=enque
  const domain=req.headers.host, q=req.query
  if(req.method==='GET'){
   res.setHeader('Access-Control-Allow-Origin','*')
-  if(q.config)return send({network,version:2,mainnetEnabled:mainnetEnabled()})
+  if(q.config)return send({network,turnstile:gate?.sitekey,version:2,mainnetEnabled:mainnetEnabled()})
   if(q.check)return send(await checkMint(q.check,call))
+ }
+ if(req.method!=='GET'){
+  demand(req.method==='POST'&&req.headers.origin==='https://'+domain&&req.headers['content-type']==='application/json','Use the same origin')
+  const b=req.body
+  address(b.account)
+  if(gate){
+   if(b.action==='challenge'){
+    validId(b.id)
+    return send({proof:await gate.issue(b,domain,network,now())})
+   }
+   const proposal=['prepare','part','publish'].includes(b.action)
+   demand(proposal||['endorse','flag','withdraw'].includes(b.action),'Unknown action')
+   if(!proposal)validId(b.id)
+   gate.check(proposal?{...b,id:hash(manifest(b.profile)),action:'proposal'}:b,domain,network,now())
+  }
  }
  const store=await open()
  if(req.method==='GET'){
@@ -106,8 +122,7 @@ export function createHandler({open=storage,now=Date.now,call=rpc,schedule=enque
   })
   return send(page.concat(cards.slice(12)))
  }
- demand(req.method==='POST'&&req.headers.origin==='https://'+domain&&req.headers['content-type']==='application/json','Use the same origin')
- const b=req.body,account=address(b.account)
+ const b=req.body,account=b.account
  if(['prepare','part','publish'].includes(b.action)){
   const p=manifest(b.profile),{mint}=p,id=hash(p),mirror=true
   demand(roles.every(k=>!p[k]||p[k].sha256),'Use separate artwork uploads')
@@ -198,7 +213,9 @@ export function createHandler({open=storage,now=Date.now,call=rpc,schedule=enque
  }
  }
 }
-const handle=createHandler()
+const gate=process.env.VERCEL_ENV==='production'||process.env.OTR_TURNSTILE_SECRET
+ ?turnstile(process.env.OTR_TURNSTILE_SECRET,process.env.OTR_TURNSTILE_SITEKEY||'0x4AAAAAAHE9Cv6gW7rpUD0g'):undefined
+const handle=createHandler({gate})
 export default function registry(req,res){
  const selected=selectCluster(req.query.network)
  if(!selected)return res.status(400).json({error:'Invalid or unavailable network'})
