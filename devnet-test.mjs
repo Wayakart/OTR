@@ -60,7 +60,7 @@ await p.exposeFunction('qaSend',async arr=>{
  return sig
 })
 await p.addInitScript(()=>{
- window.solana={connect:async()=>{let a=await window.qaKey();return {publicKey:{toBase58:()=>a}}},signMessage:async b=>({signature:Uint8Array.from(await window.qaSign([...b]))}),signAndSendTransaction:async tx=>({signature:await window.qaSend([...tx.serialize({requireAllSignatures:false})])})}
+ window.phantom={solana:{isPhantom:true,connect:async()=>{let a=await window.qaKey();return {publicKey:{toBase58:()=>a}}},signMessage:async b=>({signature:Uint8Array.from(await window.qaSign([...b]))}),signAndSendTransaction:async tx=>({signature:await window.qaSend([...tx.serialize({requireAllSignatures:false})])})}}
 })
 await p.route('**/*',async r=>{
  const u=new URL(r.request().url())

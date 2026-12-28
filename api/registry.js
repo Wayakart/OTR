@@ -94,7 +94,17 @@ export function createHandler({open=storage,now=Date.now,call=rpc,schedule=enque
     return {url:url+(network==='devnet'?'/?network=devnet':'/')+'#claim/'+c.id,chainId:'solana',tokenAddress:c.mint,icon:image('icon'),header:image('header'),...Object.fromEntries(roles.filter(k=>p[k]?.motion).map(k=>[k+'Animated',image(k)+'&original=1'])),artworkIds:Object.fromEntries(Object.entries(c.archive?.media||{}).map(([k,v])=>[k,v.id])),description:p.description,revision:c.id,arweaveId:c.archive?.id,updatedAt:date,...(q.feed==='cto'?{claimDate:date}:{}),links:[...(p.social?[{type:'twitter',url:p.social}]:[]),...(p.website?[{label:'Website',url:p.website}]:[])]}
    }))
   }
-  return send(all.flatMap(db=>db.claims.map(status)).sort((a,b)=>b.at-a.at))
+  const rows=all.flatMap(db=>db.claims.map(status)).sort((a,b)=>b.at-a.at)
+  if(!q.cards)return send(rows)
+  demand(['recent','live'].includes(q.cards),'Unknown card list')
+  const cards=q.cards==='live'?rows.filter(r=>['submitted','pending'].includes(r.status)&&r.expires>now()):rows
+  // Only the first page needs artwork. Avoid sending URLs, ballots or media bytes.
+  const page=await mapLimit(cards.slice(0,12),async r=>{
+   if(r.status==='quarantined')return r
+   const p=await profile(store,r.id)
+   return {...r,name:p.name,description:p.description,icon:!!p.icon,header:!!p.header}
+  })
+  return send(page.concat(cards.slice(12)))
  }
  demand(req.method==='POST'&&req.headers.origin==='https://'+domain&&req.headers['content-type']==='application/json','Use the same origin')
  const b=req.body,account=address(b.account)

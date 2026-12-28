@@ -5,9 +5,9 @@ modal.className='wallet-modal'
 document.body.append(modal)
 let session=null
 const providers=()=>{
- const items=[['Phantom',window.phantom?.solana],['Solflare',window.solflare]].filter(([,p])=>p?.connect)
- if(!items.length&&window.solana?.connect)items.push([window.solana.isPhantom?'Phantom':'Browser wallet',window.solana])
- return items
+ const w=window.phantom?.solana
+ return w?.isPhantom===true&&w?.connect?[['Phantom',w]]:[]
+
 }
 function clear(){
  const old=session
@@ -50,7 +50,7 @@ function openMenu(){
  modal.innerHTML='<form method="dialog"><button class="close" aria-label="Close wallet menu">×</button></form><h3 id="wallet-heading"></h3><p></p><div class="wallet-options"></div><div role="alert"></div>'
  const items=providers(),desc=modal.querySelector('p')
  modal.querySelector('h3').textContent=first?'Connect Wallet':session.name
- desc.textContent=session?session.address:items.length?'Choose a wallet. Connecting only shares your public address.':'Open OTR in Phantom or Solflare, or enable the browser extension.'
+ desc.textContent=session?session.address:items.length?'Connecting shares your public address with OTR.':'Open OTR in the Phantom app or enable the Phantom extension.'
  const buttons=modal.querySelector('.wallet-options')
  function action(label,fn){
   const b=document.createElement('button')

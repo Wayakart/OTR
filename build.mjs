@@ -51,20 +51,22 @@ if(process.platform==='linux'){
    async connect(){this.publicKey={toBase58:()=>key};return {publicKey:this.publicKey}},
    async disconnect(){this.publicKey=null;this.events.disconnect?.()}
   })
-  window.phantom={solana:provider('11111111111111111111111111111111')}
-  window.solflare=provider('So11111111111111111111111111111111111111112')
+  window.phantom={solana:{...provider('So11111111111111111111111111111111111111112'),isPhantom:true}}
+  window.solana=window.solflare=provider('So11111111111111111111111111111111111111112')
  })
  await p.click('#connect')
- await p.getByRole('button',{name:'Solflare',exact:true}).click()
+ if(await p.getByRole('button',{name:/Solflare|Browser wallet/}).count())throw Error('Unexpected provider')
+ await p.getByRole('button',{name:'Phantom',exact:true}).click()
  await p.getByText('So11…1112',{exact:true}).waitFor()
- await p.evaluate(()=>window.solflare.events.accountChanged({toBase58:()=> '11111111111111111111111111111111'}))
+ await p.evaluate(()=>{window.phantom.solana.publicKey={toBase58:()=>'11111111111111111111111111111111'}})
+ await p.evaluate(()=>window.phantom.solana.events.accountChanged({toBase58:()=> '11111111111111111111111111111111'}))
  await p.getByText('1111…1111',{exact:true}).waitFor()
  await p.click('#connect')
  await p.getByRole('button',{name:'Disconnect'}).click()
  await p.getByText('Connect Wallet',{exact:true}).waitFor()
  await p.click('#connect')
  await p.getByRole('button',{name:'Phantom',exact:true}).click()
- await p.getByText('1111…1111',{exact:true}).waitFor()
+ await p.getByText('So11…1112',{exact:true}).waitFor()
  await p.goto('https://localhost/?network=mainnet#new/So11111111111111111111111111111111111111112')
  let prepares=0
  await p.route('**/api/registry**',async r=>{
@@ -103,5 +105,16 @@ if(process.platform==='linux'){
  await p.setViewportSize({width:375,height:780})
  if(await p.evaluate(()=>document.querySelector('header').scrollWidth>innerWidth))throw Error('Mobile wallet overflow')
  console.log('Wallet, inline validation, artwork retention and mobile header passed')
+ const samples=Array.from({length:5},(_,i)=>({id:String(i).repeat(64),mint:'So11111111111111111111111111111111111111112',status:'submitted',at:Date.now(),expires:Date.now()+3600000,verified:2,signatures:3,name:'Test '+i,description:'A community proposal',icon:true,header:true}))
+ await p.route('**/api/registry?cards=*',r=>r.fulfill({json:samples}))
+ await p.route('**/api/registry?id=*',r=>r.fulfill({path:'public/home.jpg'}))
+ await p.goto('https://localhost/?network=mainnet#home')
+ await p.locator('.live-scroll .proposal-card').first().waitFor()
+ if(!await p.evaluate(()=>{const el=document.querySelector('.live-scroll');return el.children.length===5&&el.scrollWidth>el.clientWidth&&document.querySelector('.live-section').nextElementSibling.id==='progress'}))throw Error('Live card strip missing')
+ await p.goto('https://localhost/?network=mainnet#registry')
+ await p.locator('#list .card-art img').first().waitFor()
+ if(await p.locator('#list .proposal-card').count()!==5)throw Error('Recent cards missing')
+ if(await p.evaluate(()=>document.body.scrollWidth>innerWidth))throw Error('Mobile proposal overflow')
+ console.log('Mobile card scrolling, roadmap placement and recent banners passed')
  }finally{await browser.close()}
 }

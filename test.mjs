@@ -147,6 +147,11 @@ for(const late of [false,true])test(late?'late tenth vote publishes in the same 
  assert.equal(files.get('mints/'+mint)?.data.claims.length||0,0)
  available=true
  await Promise.all([invoke(publish),invoke(publish)])
+ const cards=await invoke(null,{mint,cards:'live'})
+ assert.equal(cards[0].name,'Example')
+ assert.equal(cards[0].description,'Test')
+ assert.ok(!JSON.stringify(cards).includes('example.org'))
+ assert.equal((await invoke(null,{mint}))[0].name,undefined)
  assert.equal(files.get('mints/'+mint).data.claims[0].archive.id,'a'.repeat(43))
  await invoke({...publish,action:'prepare',profile:{...p,round:'1'.repeat(32)}},{},400)
  function sign(i,action='endorse'){

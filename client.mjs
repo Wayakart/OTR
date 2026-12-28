@@ -39,7 +39,7 @@ function poster(n){
  return '<div class="poster"><div class="row"><span class="label" style="color:white">Community takeover</span><span class="tag">Demo</span></div><svg viewBox="0 0 445 236" role="img" aria-label="Ten pixel art holders">'+a+'</svg><div class="row"><strong>'+n+' / 10</strong><small>'+(n===10?'QUORUM REACHED':'GROUPS BACKING')+'</small></div><div class="meter"><i style="width:'+n*10+'%"></i></div></div>'
 }
 function routes(example=false){
- return '<section class="routes"><div class="method"><div class="row"><strong>Wallet message</strong><span class="tag">'+(example?'Demo':'Available')+'</span></div><p>Sign readable text with Phantom or Solflare. No token transfer or voting fee.</p>'+btn(example?'Add demo endorsement':'Endorse with wallet',example?'plus':'endorse')+'</div><small class="soon">Pump callouts coming soon</small></section>'
+ return '<section class="routes"><div class="method"><div class="row"><strong>Wallet message</strong><span class="tag">'+(example?'Demo':'Available')+'</span></div><p>Sign readable text with Phantom. No token transfer or voting fee.</p>'+btn(example?'Add demo endorsement':'Endorse with wallet',example?'plus':'endorse')+'</div><small class="soon">Pump callouts coming soon</small></section>'
 }
 const roadmap='<article id="progress"><span class="label">Open development / v0.4</span><h2>Roadmap</h2><p>One proposal per mint today. Pump voting and rival proposals are next.</p>'+[
  ['Now','Automatic CTO voting','Holders sign for free. Linked wallets count together. OTR checks balances again before indexing. Only approved links reach the terminal feed.'],
@@ -52,7 +52,7 @@ const roadmap='<article id="progress"><span class="label">Open development / v0.
  ['If needed','Growth expenses','Voting is free. OTR charges $0 today. The proposer covers Solana fees and any Arweave storage cost. If adoption pushes RPC, hosting or indexing beyond free limits, we may introduce a $1–$5 infrastructure contribution per proposal. We would publish the costs and show the exact amount before signing. This would never buy votes, priority or approval.'],
  ['Planned','Terminal integrations','Test live updates, removals and recovery with trading terminals. Publish working integrations and wallet test results so communities can check what is supported.']
  ].map(([a,b,c],i)=>'<details'+(i===1||i===2||b==='Growth expenses'?' open':'')+'><summary><span class="tag">'+a+'</span>'+b+'</summary><p>'+c+'</p></details>').join('')+'</article>'
-function home(){app.innerHTML='<div class="hero"><div><span class="label">✳ &nbsp; Open Token Registry / Solana</span><h1 class="pitch">Decentralized<br><b>CTO proposals</b><br>on an open source index.</h1><p>Holders vote for at least 15 minutes. Once the threshold holds and balances check out, OTR indexes the update automatically.</p><div class="actions">'+link('#registry','Propose a CTO ↗','blue')+link('#demo','Try the demo')+'</div><small>One proposal per mint · No listing fee · Single relay pilot</small></div><a href="#demo">'+poster(8)+'</a></div>'+steps+roadmap}
+function home(){app.innerHTML='<div class="hero"><div><span class="label">✳ &nbsp; Open Token Registry / Solana</span><h1 class="pitch">Decentralized<br><b>CTO proposals</b><br>on an open source index.</h1><p>Holders vote for at least 15 minutes. Once the threshold holds and balances check out, OTR indexes the update automatically.</p><div class="actions">'+link('#registry','Propose a CTO ↗','blue')+link('#demo','Try the demo')+'</div><small>One proposal per mint · No listing fee · Single relay pilot</small></div><a href="#demo">'+poster(8)+'</a></div>'+steps+liveSection+roadmap;liveCards()}
 function demo(n=8,methods=false,scene='vote'){
  const db={claims:[],log:[]},c=begin(db,{id:'demo',mint:'PIXEL',at:0})
  for(let k=0;k<n;k++){
@@ -73,7 +73,48 @@ function demo(n=8,methods=false,scene='vote'){
  }
  if(methods)$('#choices').scrollIntoView()
 }
-function row(r){return '<a class="item" href="#claim/'+r.id+'"><div class="row"><span class="tag">'+esc(r.status)+'</span><small>'+r.signatures+' signatures · '+r.verified+' groups ↗</small></div><p>'+esc(r.mint)+'</p><small>'+new Date(r.at).toLocaleString()+' · '+r.id.slice(0,12)+'</small></a>'}
+const isVoting=r=>['submitted','pending'].includes(r.status)&&r.expires>Date.now()
+function row(r,compact=false){
+ const open=isVoting(r),show=r.status!=='quarantined'
+ const image=k=>esc(scoped('/api/registry?id='+r.id+'&preview=1&image='+k))
+ const art=show&&r.header?'<img loading="lazy" decoding="async" alt="" src="'+image('header')+'">':''
+ const icon=show&&r.icon?'<img loading="lazy" alt="" src="'+image('icon')+'">':'✳'
+ const time=open?Math.ceil((r.expires-Date.now())/60000)+' min left':new Date(r.at).toLocaleDateString()
+ const title=show?r.name||'Token proposal':'Quarantined proposal'
+ const mint=compact?r.mint.slice(0,6)+'…'+r.mint.slice(-6):r.mint
+ const count=r.verified+' / 10 holder groups'
+ return '<a class="proposal-card" href="#claim/'+esc(r.id)+'"><div class="card-art">'+(art||'<span aria-hidden="true">✳</span>')+'</div>'+
+  '<div class="card-body"><div class="card-title"><div class="card-icon">'+icon+'</div><strong>'+esc(title)+'</strong><span class="tag">'+esc(r.status)+'</span></div>'+
+  '<small class="card-mint" title="'+esc(r.mint)+'">'+esc(mint)+'</small>'+
+  (show&&r.description?'<p>'+esc(r.description)+'</p>':'')+
+  '<div class="card-count"><strong>'+count+'</strong><span>'+esc(time)+'</span></div>'+
+  '<div class="card-track"><i style="width:'+Math.min(100,10*r.verified)+'%"></i></div>'+
+  '<div class="card-count"><span>'+r.signatures+' signature'+(r.signatures===1?'':'s')+'</span><b>'+(open?'Review & vote':'View proposal')+' ↗</b></div></div></a>'
+}
+const liveSection='<section class="live-section" aria-labelledby="live-title"><div class="row"><h2 id="live-title">Live proposals</h2><a class="text" href="#registry">View registry ↗</a></div><div class="live-scroll" tabindex="0" aria-label="Open proposals"><p>Loading proposals…</p></div></section>'
+function liveCards(){
+ const track=$('.live-scroll')
+ let prev=''
+ async function update(){
+  if(!track.isConnected)return
+  try{
+   if(document.hidden)return
+   const rows=await get('?cards=live')
+   if(!track.isConnected)return
+   const html=rows.filter(isVoting).map(r=>row(r,true)).join('')||'<p>No open votes right now. <a href="#registry" class="text">Propose a CTO ↗</a></p>'
+   if(html!==prev){
+    const x=track.scrollLeft,focus=track.contains(document.activeElement)&&document.activeElement.getAttribute('href')
+    track.innerHTML=html
+    prev=html
+    track.scrollLeft=x
+    if(focus)Array.from(track.querySelectorAll('a')).find(a=>a.getAttribute('href')===focus)?.focus({preventScroll:true})
+   }
+  }catch{
+   if(!prev)track.innerHTML='<p>Live proposals unavailable. <a class="text" href="#registry">Open registry ↗</a></p>'
+  }finally{if(track.isConnected)refreshTimer=setTimeout(update,60000)}
+ }
+ update()
+}
 async function registry(m=''){
  app.innerHTML=page('Solana / '+network,'Token registry','<p>Look up a mint or start a community takeover. Submissions stay separate from the approved feed.</p><input aria-label="Solana mint" placeholder="Paste a Solana mint address" id="mint"><div class="actions">'+btn('Look up mint','lookup')+link('#demo','Try a demo')+'</div><div id="list">Loading submissions…</div>')
  $('#mint').value=m
@@ -87,9 +128,10 @@ async function registry(m=''){
  const slots=await get('?capacity=1')
  if(!list.isConnected)return
  list.insertAdjacentHTML('beforebegin','<p><strong>'+slots.used+' / '+slots.limit+' proposal slots occupied</strong> · One open proposal per wallet and per token.'+(slots.used>=slots.limit?' All slots are busy. Voting stays open. Check again by '+new Date(slots.next).toLocaleTimeString()+'.':'')+'</p>')
- const rows=await get(m?'?mint='+encodeURIComponent(m):'')
+ const rows=await get('?cards=recent'+(m?'&mint='+encodeURIComponent(m):''))
+ if(!list.isConnected)return
  const current=rows.find(r=>['pending','submitted'].includes(r.status))
- list.innerHTML=(m?current?link('#claim/'+current.id,'Vote on the open proposal ↗','blue'):slots.used>=slots.limit?'<button disabled>All slots occupied</button>':link('#new/'+encodeURIComponent(m),'Propose a profile ↗','blue'):'')+'<h3>'+(m?'Matching proposals':'Recent proposals')+'</h3>'+(rows.map(row).join('')||'<p>No submissions yet. Try the interactive example or look up a mint.</p>')
+ list.innerHTML=(m?current?link('#claim/'+current.id,'Vote on the open proposal ↗','blue'):slots.used>=slots.limit?'<button disabled>All slots occupied</button>':link('#new/'+encodeURIComponent(m),'Propose a profile ↗','blue'):'')+'<h3>'+(m?'Matching proposals':'Recent proposals')+'</h3>'+(rows.map(r=>row(r)).join('')||'<p>No submissions yet. Try the interactive example or look up a mint.</p>')
  if(m){try{const info=await get('?check='+encodeURIComponent(m));list.insertAdjacentHTML('afterbegin','<p>Mint confirmed · '+esc(info.metadata)+' · '+info.decimals+' decimals</p>')}catch(e){fieldError($('#mint'),e.message);list.querySelector('a[href^="#new/"]')?.remove()}}
 }
 let network,refreshTimer
