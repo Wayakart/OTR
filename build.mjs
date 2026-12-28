@@ -19,8 +19,8 @@ if(process.platform==='linux'){
  else await p.goto('https://localhost/#'+k)
  await p.waitForTimeout(550)
  if(k==='methods'){
-  await p.click('#callout',{timeout:3000}); await p.getByText('Call out the takeover',{exact:true}).waitFor({timeout:3000});await p.click('.close')
-  if(!await p.getByText('Post on Fomo').isDisabled())throw Error('Fomo must stay disabled')
+  await p.getByText('Pump callouts coming soon',{exact:true}).waitFor({timeout:3000})
+  if(await p.locator('#callout,.method.pump').count()||await p.getByText(/Fomo thesis|Post on Fomo|Copy callout/).count())throw Error('Unexpected social voting controls')
  }
  if(!await p.locator('main h1,main h2').count()||await p.locator('dialog[open]').count())throw Error('Page failed '+k)
  if(k==='ten'&&!await p.getByText('Quorum reached.',{exact:true}).count())throw Error('Demo did not advance')

@@ -80,6 +80,6 @@ The Linux build runs a Chromium demo including linked wallets and simulated term
 
 [devnet-flow.json](devnet-flow.json) records one real test holder signing, flagging and withdrawing. [devnet-bundle.json](devnet-bundle.json) records 11 controlled wallets originally overcounted when amounts differed. The revised grouping counts one. The positive ten-group approval, replacement and quarantine tests use simulated chain data. Real extension prompts and ten genuinely independent holders have not been verified. The older devnet-proof.json is v0.3 history.
 
-Pump codes are for social support. Optional PUMP_API_KEY enables a read-only code lookup. Neither a matching post nor a screenshot counts as a ballot. Pump voting, Fomo, rival rounds, creator authority, multiple independent relays and automatic memo discovery remain roadmap items. No Telegram step.
+The voting screen supports signed wallet messages only. Optional PUMP_API_KEY enables a read-only code lookup. Neither a matching post nor a screenshot counts as a ballot. Pump voting, Fomo, rival rounds, creator authority, multiple independent relays and automatic memo discovery remain roadmap items. No Telegram step.
 
 Apache 2.0. See [SECURITY.md](SECURITY.md) before signing.

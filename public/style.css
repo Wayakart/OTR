@@ -24,3 +24,6 @@ input[aria-invalid=true],textarea[aria-invalid=true]{border:2px solid #b42318;ou
 .proposal-art>div{min-width:0}
 .proposal-art img{max-width:100%;height:auto}
 #sendMemo{margin-top:8px;width:100%}
+.routes{display:block;padding:24px 0}
+.routes .method{min-height:0;margin-bottom:0}
+.routes .soon{display:block;margin:12px 0 0;color:#50554e}

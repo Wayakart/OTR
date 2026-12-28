@@ -2,7 +2,6 @@ import {wallet,checkAccount} from './connect.mjs'
 import {formFields} from './form.mjs'
 import {convert,sendArt,saveArt,clearArt} from './editor-media.mjs'
 import {roles,sizes} from './media.mjs'
-import {callout} from './pump.mjs'
 import {transaction,memoText} from './payment.mjs'
 import {PublicKey} from '@solana/web3.js'
 import bs58 from 'bs58'
@@ -39,24 +38,12 @@ function poster(n){
  }
  return '<div class="poster"><div class="row"><span class="label" style="color:white">Community takeover</span><span class="tag">Demo</span></div><svg viewBox="0 0 445 236" role="img" aria-label="Ten pixel art holders">'+a+'</svg><div class="row"><strong>'+n+' / 10</strong><small>'+(n===10?'QUORUM REACHED':'GROUPS BACKING')+'</small></div><div class="meter"><i style="width:'+n*10+'%"></i></div></div>'
 }
-const pumpIcon='<svg width="28" height="28" viewBox="0 0 32 32" aria-hidden="true"><g transform="rotate(43 16 16)"><rect x="8" y="1" width="16" height="30" rx="8" fill="#fff" stroke="#141a16" stroke-width="2"/><path d="M9 16h14v7a7 7 0 0 1-14 0z" fill="#5de896"/><path d="M8 16h16" stroke="#141a16" stroke-width="2"/></g></svg>'
-function routes(code,example=false){
- return '<section class="routes"><div class="label">Choose how to back this profile</div><div class="method"><div class="row"><strong>Wallet message</strong><span class="tag">'+(example?'Demo':'Available')+'</span></div><p>Sign readable text with Phantom or Solflare. No token transfer or voting fee.</p>'+btn(example?'Add demo endorsement':'Endorse with wallet',example?'plus':'endorse')+'</div><div class="method pump"><div class="row"><strong>'+pumpIcon+'Pump.fun callout</strong><span class="tag">Social support</span></div><p>Copy the code, then paste it into a callout on the token’s Pump page. Rally other holders right where they trade.</p><div class="sample"><small>'+(example?'DEMO CODE':'PROFILE CODE')+'</small>'+esc(callout(code))+'</div>'+btn(example?'Try a callout':'Copy callout','callout','')+'<small>Public show of support. Only signed wallet endorsements count toward quorum.</small></div><div class="method"><div class="row"><strong>Fomo thesis</strong><span class="tag">Planned</span></div><p>Proposed support through a thesis attached to your position. One holder gets one vote across all routes.</p><button disabled>Post on Fomo</button></div></section>'
-}
-function wireCallout(id,mint,configured){
- on('callout',async()=>{
-  const copy=callout(id)
-  if(mint)await navigator.clipboard.writeText(copy)
-  alertBox('<span class="label">Pump.fun / '+(mint?'Copied':'Demo')+'</span><h3>Call out the takeover</h3><div class="sample">'+esc(copy)+'</div><p>'+(mint&&network==='devnet'?'Test code only. Devnet tokens have no Pump listing.':mint?'Open the token and paste the code into a callout from your Pump account.':'On a real claim, you can copy this text and open the token on Pump. This example won’t post anything.')+'</p>'+(mint&&network==='mainnet'?'<a class="btn blue" target="_blank" rel="noopener noreferrer" href="https://pump.fun/coin/'+encodeURIComponent(mint)+'">Open token on Pump ↗</a>':'')+'<p>OTR never posts on your behalf. A callout does not sign a wallet vote.</p>'+(configured?btn('Check for this code','checkPump'):''))
-  if(configured)on('checkPump',async()=>{
-   const {state}=await get('?id='+id+'&pump=1')
-   $('#checkPump').textContent=state==='seen'?'Code seen · not a vote':state==='unavailable'?'Check unavailable':'No match in recent posts'
-  })
- })
+function routes(example=false){
+ return '<section class="routes"><div class="method"><div class="row"><strong>Wallet message</strong><span class="tag">'+(example?'Demo':'Available')+'</span></div><p>Sign readable text with Phantom or Solflare. No token transfer or voting fee.</p>'+btn(example?'Add demo endorsement':'Endorse with wallet',example?'plus':'endorse')+'</div><small class="soon">Pump callouts coming soon</small></section>'
 }
 const roadmap='<article id="progress"><span class="label">Open development / v0.4</span><h2>Roadmap</h2><p>One proposal per mint today. Pump voting and rival proposals are next.</p>'+[
  ['Now','Automatic CTO voting','Holders sign for free. Linked wallets count together. OTR checks balances again before indexing. Only approved links reach the terminal feed.'],
- ['Next 01','Vote with a Pump callout','Today, post the proposal code to rally holders. Next, verify the author’s wallet, holdings and exact proposal. Handle deleted posts and count a holder only once across Pump and wallet votes.'],
+ ['Next 01','Vote with a Pump callout','Verify the author’s wallet, holdings and exact proposal. Handle deleted posts and count a holder only once across Pump and wallet votes.'],
  ['Next 02','Rival CTOs','Let another community challenge an open claim. Show both proposals without sending unapproved links to terminals. A qualifying challenge would open a one-hour vote with a two-thirds threshold and a public outcome.'],
  ['Planned','Stronger bundle detection','Compare wallet histories with external cluster data such as Bubblemaps. Test both missed bundles and false matches from exchanges. Keep the core vote independent of paid providers.'],
  ['Planned','Fomo support','Connect a thesis to a verified position and the proposal code. Use the same vote and withdrawal rules across apps.'],
@@ -65,8 +52,7 @@ const roadmap='<article id="progress"><span class="label">Open development / v0.
  ['If needed','Growth expenses','Voting is free. OTR charges $0 today. The proposer covers Solana fees and any Arweave storage cost. If adoption pushes RPC, hosting or indexing beyond free limits, we may introduce a $1–$5 infrastructure contribution per proposal. We would publish the costs and show the exact amount before signing. This would never buy votes, priority or approval.'],
  ['Planned','Terminal integrations','Test live updates, removals and recovery with trading terminals. Publish working integrations and wallet test results so communities can check what is supported.']
  ].map(([a,b,c],i)=>'<details'+(i===1||i===2||b==='Growth expenses'?' open':'')+'><summary><span class="tag">'+a+'</span>'+b+'</summary><p>'+c+'</p></details>').join('')+'</article>'
-const rally='<article><span class="label">Pump.fun callouts</span><h2>Rally holders on Pump.</h2><p>Share a proposal code in a callout. For now, holders sign their vote here.</p><div class="actions">'+link('#methods','Try a callout ↗','blue')+link('#roadmap','See the roadmap')+'</div></article>'
-function home(){app.innerHTML='<div class="hero"><div><span class="label">✳ &nbsp; Open Token Registry / Solana</span><h1 class="pitch">Decentralized<br><b>CTO proposals</b><br>on an open source index.</h1><p>Holders vote for at least 15 minutes. Once the threshold holds and balances check out, OTR indexes the update automatically.</p><div class="actions">'+link('#registry','Propose a CTO ↗','blue')+link('#demo','Try the demo')+'</div><small>One proposal per mint · No listing fee · Single relay pilot</small></div><a href="#demo">'+poster(8)+'</a></div>'+steps+rally+roadmap}
+function home(){app.innerHTML='<div class="hero"><div><span class="label">✳ &nbsp; Open Token Registry / Solana</span><h1 class="pitch">Decentralized<br><b>CTO proposals</b><br>on an open source index.</h1><p>Holders vote for at least 15 minutes. Once the threshold holds and balances check out, OTR indexes the update automatically.</p><div class="actions">'+link('#registry','Propose a CTO ↗','blue')+link('#demo','Try the demo')+'</div><small>One proposal per mint · No listing fee · Single relay pilot</small></div><a href="#demo">'+poster(8)+'</a></div>'+steps+roadmap}
 function demo(n=8,methods=false,scene='vote'){
  const db={claims:[],log:[]},c=begin(db,{id:'demo',mint:'PIXEL',at:0})
  for(let k=0;k<n;k++){
@@ -79,11 +65,10 @@ function demo(n=8,methods=false,scene='vote'){
  const headline=live?'Profile approved.':linked?'11 wallets, one group.':qualified?'Quorum reached.':'Back a takeover.'
  const details=live?'The simulated clock reached minute 15. The balance check passed. A terminal can now display the approved update.':linked?'These test wallets share one distribution transaction. They count together. A terminal gets no links.':qualified?'Five groups held before the proposal. At minute 15, OTR checks balances and indexes the update automatically.':'Try two more endorsements, then see the update reach a terminal. The same voting rules run here with example data.'
  const extra=live?'<section class="box"><span class="label">Demo terminal / approved</span><h3>$PIXEL</h3><p>example.org · Community page</p><small>Events · '+db.log.map(e=>e.kind).join(' → ')+'</small></section>':''
- app.innerHTML='<div class="grid"><div><span class="label">Interactive example / $PIXEL</span><h2>'+headline+'</h2><p>'+details+'</p><div class="actions">'+btn(live||linked?'Restart demo':qualified?'See automatic indexing':'Choose endorsement','choose')+(!linked?btn('Test 11 linked wallets','bundle','light'):'')+link('#registry','Registry')+'</div><small>Simulation only · No wallet or transaction</small></div>'+poster(r.verified)+'</div>'+extra+'<div id="choices">'+(qualified||linked?'':routes('PIXEL01',true))+'</div>'+steps
+ app.innerHTML='<div class="grid"><div><span class="label">Interactive example / $PIXEL</span><h2>'+headline+'</h2><p>'+details+'</p><div class="actions">'+btn(live||linked?'Restart demo':qualified?'See automatic indexing':'Vote with wallet','choose')+(!linked?btn('Test 11 linked wallets','bundle','light'):'')+link('#registry','Registry')+'</div><small>Simulation only · No wallet or transaction</small></div>'+poster(r.verified)+'</div>'+extra+'<div id="choices">'+(qualified||linked?'':routes(true))+'</div>'+steps
  on('choose',()=>live||linked?demo():qualified?demo(10,false,'terminal'):$('#choices').scrollIntoView())
  if(!linked)on('bundle',()=>demo(11,false,'linked'))
  if(!qualified&&!linked){
-  wireCallout('PIXEL01')
   on('plus',()=>{demo(n+1);scrollTo(0,0)})
  }
  if(methods)$('#choices').scrollIntoView()
@@ -231,7 +216,7 @@ async function claim(id){
  if(location.hash!=='#claim/'+id)return
  const open=['submitted','pending'].includes(r.status)
  const countdown=open?'<strong id="clock"></strong><p id="deadline"></p>':''
- const tools=open?routes(id)+btn('Withdraw vote or flag','withdraw','light'):''
+ const tools=open?routes()+btn('Withdraw vote or flag','withdraw','light'):''
  const canFlag=open||r.status==='active'
  if(await digest(p)!==id)throw Error('Proposal hash mismatch')
  const src=k=>p[k]?.sha256?scoped('/api/registry?id='+id+'&image='+k+'&preview=1&original=1'):p[k]
@@ -241,7 +226,6 @@ async function claim(id){
   $('.num').insertAdjacentHTML('beforebegin','<details><summary>How these votes count</summary><p>Groups are estimates based on on-chain activity. Missing history can reduce the prior count.</p>'+r.clusters.map((g,i)=>'<p>Group '+(i+1)+' · '+(g.flag?'Report':g.support?'Support':'Flag')+(g.prior?' · Prior':'')+'<br><small>'+g.accounts.map(esc).join('<br>')+'</small></p>').join('')+'</details>')
  }
  if(open){
-  wireCallout(id,p.mint,r.pumpConfigured)
   let tick=0
   const show=()=>{
    if(location.hash!=='#claim/'+id||!$('#clock'))return
