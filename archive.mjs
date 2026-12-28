@@ -39,21 +39,41 @@ async function free(turbo,size,items=[size]){
  const costs=await turbo.getUploadCosts({bytes:items})
  return costs.length===items.length&&costs.every(c=>String(c.winc)==='0')
 }
+const maxLamports=1000000n
+function credits(data){
+ const n=data?.winc
+ demand((typeof n==='string'||Number.isSafeInteger(n))&&/^[0-9]{1,32}$/.test(String(n)),
+  'Turbo returned an invalid credit quote. No transaction sent.')
+ return BigInt(n)
+}
+// Both endpoints return winc. Only the payment endpoint takes lamports.
+// Check the actual amount against a second live quote, including provider fees.
+export async function storageLamports(items,read=request){
+ const [info,...prices]=await Promise.all([read('/v1/info'),...items.map(size=>read('/v1/price/bytes/'+size))])
+ demand(info?.addresses?.solana===turboRecipient,'Turbo’s SOL recipient does not match the approved address. No transaction sent.')
+ const needed=prices.reduce((sum,p)=>sum+credits(p),0n)
+ if(needed===0n)return 0
+ let amount=maxLamports
+ for(let step=0;step<4;step++){
+  const available=credits(await read('/v1/price/solana/'+amount))
+  demand(available>0n,'Turbo returned no SOL conversion rate. No transaction sent.')
+  if(step>0&&available>=needed)return Number(amount)
+  amount=(amount*needed+available-1n)/available
+  demand(amount<=maxLamports,'Storage exceeds the 0.001 SOL limit. Reduce the artwork size and review again.')
+ }
+ demand(false,'The SOL conversion rate changed during review. Check the fee again. No transaction sent.')
+}
 export async function quote(store,id,items){
  const total=items.reduce((a,b)=>a+b,0)
  if(cluster()==='devnet'){
   demand(await free(await turboClient(await signer(store)),total,items),'Devnet cannot pay real SOL. For this pilot use a smaller profile or omit the images.')
   return null
  }
- const [info,...prices]=await Promise.all([request('/v1/info'),...items.map(size=>request('/price/solana/'+size))])
- demand(prices.every(x=>/^\d+$/.test(String(x))),'Invalid storage quote. No transaction sent.')
- const lamports=prices.reduce((sum,x)=>sum+Number(x),0)
+ const lamports=await storageLamports(items)
  if(lamports===0){
   demand(await free(await turboClient(await signer(store)),total,items),'Could not confirm a zero-cost upload. No transaction sent.')
   return null
  }
- demand(info.addresses?.solana===turboRecipient&&Number.isSafeInteger(lamports)&&lamports>0&&lamports<=1000000,
-  'Cannot verify the Arweave price or recipient. No transaction sent.')
  return {lamports,recipient:turboRecipient,destination:(await signer(store,id)).publicKey.toBase58()}
 }
 async function item(claim,turbo,raw,role,type){

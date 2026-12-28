@@ -306,3 +306,29 @@ test('proposal errors identify every bad input and keep optional links optional'
  assert.ok(!formFields({...raw,website:' ',social:'x.com/i/communities/123'}).errors.website)
  assert.ok(formFields({...raw,website:'',social:''}).errors.social)
 })
+
+import {storageLamports} from './archive.mjs'
+import {turboRecipient} from './payment.mjs'
+test('Turbo winc converts to verified whole lamports including fees, with integer rounding',async()=>{
+ const paths=[]
+ const read=async path=>{
+  paths.push(path)
+  if(path==='/v1/info')return {addresses:{solana:turboRecipient}}
+  if(path.includes('/bytes/'))return {winc:path.endsWith('77668')?'810524073':'477349800'}
+  const lamports=BigInt(path.split('/').pop())
+  return {winc:String(lamports*(lamports===1000000n?19093n:19048n))}
+ }
+ const n=await storageLamports([77668,45350],read)
+ assert.equal(n,Math.ceil((810524073+477349800)/19048))
+ assert.equal(paths.at(-1),'/v1/price/solana/'+n)
+ assert.ok(n<1000000)
+})
+test('reject invalid, underfunded and over-cap SOL quotes and changed recipients',async()=>{
+ const price=(needed,rate,recipient=turboRecipient)=>async p=>p==='/v1/info'?{addresses:{solana:recipient}}:{winc:p.includes('/bytes/')?needed:rate}
+ assert.equal(await storageLamports([1],price('0','0')),0)
+ assert.equal(await storageLamports([1],price('500','500')),1000000)
+ await assert.rejects(storageLamports([1],price('501','500')),/0.001 SOL/)
+ await assert.rejects(storageLamports([1],price('1','0')),/conversion rate/)
+ await assert.rejects(storageLamports([1],price('1','100','other')),/recipient/)
+ for(const v of [null,[],1.5,-2,'1e9','',Number.MAX_SAFE_INTEGER+1])await assert.rejects(storageLamports([1],price(v,'1')),/invalid credit/)
+})

@@ -181,7 +181,7 @@ function editor(mint){
   const tx=transaction(account,blockhash,memoText(mint,id,true),payment,network)
   const sol=n=>(n/1e9).toFixed(9).replace(/0+$/,'').replace(/\.$/,'')+' SOL'
   const cost=payment?.lamports||0
-  const details=payment?'<p>One transfer to Turbo and two memos. Verify the storage recipient and amount. Reject any additional instructions.</p><small>Turbo '+esc(payment.recipient)+'<br>Storage credit account '+esc(payment.destination)+'</small>':'<p>One memo only. Reject transfers or any extra instruction.</p>'
+  const details=payment?'<p>One transfer to Turbo and two memos. Verify the recipient and amount. Reject extra instructions. The transfer funds this proposal’s storage credits. If Turbo waives a charge or the rate changes, any unused credits stay with this proposal.</p><small>Turbo '+esc(payment.recipient)+'<br>Storage credit account '+esc(payment.destination)+'</small>':'<p>One memo only. Reject transfers or any extra instruction.</p>'
   alertBox('<h3>One transaction · '+network+'</h3><p>Arweave storage ('+bytes.toLocaleString('en-US')+' bytes) · '+(cost?sol(cost):'Free')+'<br>OTR listing fee · 0 SOL<br>Solana network fee · '+sol(fee)+'<br><strong>Total · '+sol(cost+fee)+'</strong></p>'+details+'<small>'+esc(account)+'<br>Mint '+esc(mint)+'<br>SHA256 '+id+'</small><p>Payment and upload are separate steps. If the upload stalls, resume with your receipt.</p>'+btn(network==='mainnet'?'Sign on mainnet · '+sol(cost+fee):'Sign and publish','sendMemo'))
   on('sendMemo',async()=>{
    checkAccount(w,account)
