@@ -29,7 +29,7 @@ if(process.platform==='linux'){
   await p.click('#choose')
   await p.getByText('Profile approved.',{exact:true}).waitFor({timeout:3000})
   await p.click('#bundle')
-  await p.getByText('11 wallets, one group.',{exact:true}).waitFor({timeout:3000})
+  await p.getByText('11 linked wallets, one vote.',{exact:true}).waitFor({timeout:3000})
   await p.click('#choose');await p.click('#plus');await p.click('#plus')
  }
  const jpg=await p.screenshot({type:'jpeg',quality:92})
@@ -127,5 +127,9 @@ if(process.platform==='linux'){
  await p.waitForFunction(t=>document.querySelector('[data-wait]')?.textContent!==t,start,{timeout:3500})
  if(!/^\d:\d\d$/.test(start)||!await p.getByText(/Pending eligibility/).count())throw Error('Eligibility countdown missing')
  console.log('Mobile pending eligibility countdown passed')
+ await p.goto('https://localhost/?network=mainnet#proposal')
+ await p.getByText(/Approval requires 10 independent holders/).waitFor({timeout:3500})
+ await p.getByText(/OTR cannot verify that each holder is a different person/).waitFor({timeout:3500})
+ console.log('Independent holder wording passed')
  }finally{await browser.close()}
 }
