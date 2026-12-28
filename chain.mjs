@@ -44,15 +44,40 @@ export async function prepare(account,text,call=rpc,payment=null){
  demand(Number.isSafeInteger(fee),'Fee unavailable')
  return {blockhash,fee}
 }
+const budget='ComputeBudget111111111111111111111111111111'
+const lighthouse='L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95'
+// Accept only wallet-added unit price/limit prefixes and the observed
+// Lighthouse payer assertion suffix. Never strip arbitrary instructions.
+function coreInstructions(msg){
+ const list=msg.instructions.slice(),seen=new Set()
+ const program=i=>msg.accountKeys[i?.programIdIndex]
+ while(list.length&&program(list[0])===budget){
+  const ix=list.shift(),data=bs58.decode(ix.data),tag=data[0]
+  demand(ix.accounts.length===0&&!seen.has(tag)&&
+   ((tag===2&&data.length===5)||(tag===3&&data.length===9)),'Unexpected compute budget instruction')
+  seen.add(tag)
+ }
+ if(program(list.at(-1))===lighthouse){
+  const ix=list.pop(),data=bs58.decode(ix.data)
+  demand(ix.accounts.length===1&&ix.accounts[0]===0&&data.length===26&&data[0]===6&&
+    data[1]===4&&data[2]===3&&data[3]===0&&data[12]===4&&data[13]===3&&data[14]===0,
+    'Unexpected wallet assertion')
+ }
+ return list
+}
 export async function receipt(sig,account,text,call=rpc,payment=null){
  demand(typeof sig==='string'&&bs58.decode(sig).length===64,'Invalid receipt')
  const tx=await call('getTransaction',sig,{encoding:'json',...finalized,maxSupportedTransactionVersion:0})
  demand(tx,'Waiting for finality')
  const msg=tx.transaction.message
  const expected=transaction(account,msg.recentBlockhash,text,payment,cluster()).instructions
- demand(!tx.meta.err&&msg.accountKeys[0]===account&&msg.instructions.length===expected.length&&
+ demand(!tx.meta.err,'Solana execution failed. Check the transaction on the explorer.')
+ demand(msg.accountKeys[0]===account&&(!tx.transaction.signatures||tx.transaction.signatures[0]===sig),'Receipt payer or signature mismatch')
+ demand(!tx.meta.innerInstructions?.some(group=>group.instructions.length),'Unexpected inner instructions')
+ const core=coreInstructions(msg)
+ demand(core.length===expected.length&&
   expected.every((ix,j)=>{
-   const i=msg.instructions[j]
+   const i=core[j]
    return msg.accountKeys[i.programIdIndex]===ix.programId.toBase58()&&i.accounts.length===ix.keys.length&&
     ix.keys.every((key,k)=>key.pubkey.toBase58()===msg.accountKeys[i.accounts[k]])&&
     bs58.encode(ix.data)===i.data

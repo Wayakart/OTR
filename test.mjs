@@ -332,3 +332,30 @@ test('reject invalid, underfunded and over-cap SOL quotes and changed recipients
  await assert.rejects(storageLamports([1],price('1','100','other')),/recipient/)
  for(const v of [null,[],1.5,-2,'1e9','',Number.MAX_SAFE_INTEGER+1])await assert.rejects(storageLamports([1],price(v,'1')),/invalid credit/)
 })
+
+import {receipt} from './chain.mjs'
+import {onCluster} from './cluster.mjs'
+import {transaction} from './payment.mjs'
+test('accept wallet fee instructions and payer assertion without relaxing either memo or payment',async t=>{
+ const env=process.env.VERCEL_ENV
+ t.after(()=>{if(env===undefined)delete process.env.VERCEL_ENV;else process.env.VERCEL_ENV=env})
+ process.env.VERCEL_ENV='production'
+ await onCluster('mainnet',async()=>{
+  const key=()=>bs58.encode(nacl.sign.keyPair().publicKey)
+  const payer=key(),sig=bs58.encode(new Uint8Array(64).fill(11))
+  const pay={recipient:turboRecipient,lamports:68490,destination:key()}
+  const m=transaction(payer,key(),'OTR test',pay,'mainnet').compileMessage()
+  m.accountKeys=m.accountKeys.map(k=>k.toBase58())
+  const budget=m.accountKeys.push('ComputeBudget111111111111111111111111111111')-1
+  const check=m.accountKeys.push('L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95')-1
+  const checkIx={programIdIndex:check,accounts:[0],data:'BgfmmyExie6xFSduhcvZ2rw7Cbow9h1EU6B'}
+  m.instructions.unshift(...['Fj2Eoy','3qi1MbrtkR83'].map(data=>({programIdIndex:budget,data,accounts:[]})))
+  m.instructions.push(checkIx)
+  const verify=(instructions=m.instructions,payment=pay,text='OTR test')=>receipt(sig,payer,text,async()=>({slot:42,meta:{err:null},transaction:{signatures:[sig],message:{...m,instructions}}}),payment)
+  assert.equal(await verify(),42)
+  for(const change of [{lamports:68491},{destination:key()}])await assert.rejects(verify(undefined,{...pay,...change}))
+  await assert.rejects(verify(undefined,pay,'other memo'))
+  const a=m.instructions
+  for(const bad of [[...a,a[2]],[a[0],...a],a.slice(0,4),[...a.slice(0,-1),{...checkIx,accounts:[1]}],[...a.slice(0,-1),{...checkIx,data:'1'}],[...a.slice(0,-1),{...checkIx,programIdIndex:99}]])await assert.rejects(verify(bad))
+ })
+})
