@@ -31,6 +31,7 @@ export const sources=[
   "package.json",
   "payment.mjs",
   "protocol.mjs",
+  "public/favicon.svg",
   "public/index.html",
   "public/style.css",
   "pump.mjs",

@@ -2,6 +2,10 @@ import {createHash} from 'node:crypto'
 import {manifest} from './protocol.mjs'
 import {build} from 'esbuild'
 import fs from 'node:fs'
+import sharp from 'sharp'
+for(const [size,name] of [[32,'favicon'],[180,'apple-touch-icon']]){
+ await sharp('public/favicon.svg',{density:432}).resize(size,size).png().toFile('public/'+name+'.png')
+}
 await build({entryPoints:['client.mjs'],bundle:true,minify:true,outfile:'public/app.js',inject:['buffer.mjs'],define:{'process.env.NODE_ENV':'"production"','global':'globalThis'}})
 import {sources as files} from './sources.mjs'
 // A new bundle gets its own URL even if the previous script is cached.
