@@ -1,4 +1,4 @@
-import {wallet,connected,checkAccount} from './connect.mjs'
+import {wallet,checkAccount} from './connect.mjs'
 import {formFields} from './form.mjs'
 import {convert,sendArt,saveArt,clearArt} from './editor-media.mjs'
 import {roles,sizes} from './media.mjs'
@@ -15,7 +15,19 @@ const scoped=path=>network?path+(path.includes('?')?'&':'?')+'network='+network:
 const get=async(q='',data)=>{const r=await fetch(scoped('/api/registry'+q),data?{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(data)}:{});const j=await r.json();if(!r.ok)throw Error(j.error||'Registry unavailable');return j}
 function alertBox(html){$('#pop').innerHTML=html;dlg.showModal()}
 const btn=(s,id,cls='blue')=>'<button class="'+cls+'" id="'+id+'">'+s+'</button>'
-function on(id,fn){const el=$('#'+id);el.onclick=async()=>{el.disabled=true;try{await fn()}catch(e){alertBox('<h3>Action paused</h3><p>'+esc(e.message)+'</p>')}finally{el.disabled=false}}}
+function on(id,fn){const el=$('#'+id);el.onclick=async()=>{
+ el.disabled=true
+ try{await fn()}catch(e){
+  if(id==='retry'){
+   const rec=$('#receipt')
+   if(rec){
+    let err=rec.querySelector('[role=alert]')
+    if(!err){err=document.createElement('p');err.className='field-error';err.setAttribute('role','alert');rec.prepend(err)}
+    err.textContent=e.message+' Retry indexing here without signing again.'
+   }
+  }else alertBox('<h3>Action paused</h3><p>'+esc(e.message)+'</p>')
+ }finally{el.disabled=id==='review'&&!!$('#retry')}
+}}
 const link=(href,title,cls='light')=>'<a class="btn '+cls+'" href="'+href+'">'+title+'</a>'
 const page=(k,h,s)=>'<div class="narrow"><span class="label">'+k+'</span><h2>'+h+'</h2>'+s+'</div>'
 const steps='<div class="band">'+[['01','Propose a CTO','Paste the CA and update the art and links. One Solana transaction records the proposal and covers any Arweave cost.'],['02','Holders vote','15 minutes minimum, one hour maximum. Ten estimated holder groups, five holding before the proposal. Free wallet signatures.'],['03','OTR indexes it','Once the time and vote thresholds are met, OTR checks balances and publishes automatically. Terminals can pull the update.']].map(([i,h,p])=>'<div><span class="label">/ '+i+'</span><h3>'+h+'</h3><p>'+p+'</p></div>').join('')+'</div>'
@@ -119,6 +131,7 @@ function fieldError(el,msg=''){
 const storageKey=mint=>'otr:receipt:'+network+':'+mint
 async function recover(payload){
  const rec=$('#receipt'),{tx,profile}=payload,roundId=await digest(profile),done=new Set()
+ if($('#review'))$('#review').disabled=true
  rec.innerHTML='<p>Confirming Solana and uploading to Arweave. Retry here without signing again.</p><small>'+esc(tx)+'</small>'+btn('Retry indexing','retry')
  on('retry',async()=>{
   for(let i=0;i<24;i++){
@@ -142,8 +155,10 @@ function editor(mint){
  app.innerHTML=page('New proposal','Start a takeover','<small>'+esc(mint)+'</small><p>The pilot allows five open proposals, one per wallet and token. Your profile goes to Arweave. One Solana transaction records its fingerprint and pays any storage cost. OTR charges no listing fee.</p>'+[['name','Community name'],['description','Description'],['website','Website · example.com'],['social','X profile or community · @handle or x.com link'],['icon','Logo · 1000 × 1000 px · up to 1 MB'],['header','Banner · 2048 × 683 px · up to 2 MB']].map(([i,l])=>'<label>'+l+(i==='description'?'<textarea id="description" maxlength="360"></textarea>':'<input id="'+i+'" '+(['icon','header'].includes(i)?'type="file" accept="image/jpeg,image/png,image/webp,image/gif"':'')+'>')+'</label>').join('')+ '<p>Static images · JPEG, PNG or WebP up to 10 MB before compression. We center-crop and convert to WebP.</p><p>GIF or animated WebP · Square logo up to 512 × 512 and 3 MB. Banner up to 1500 × 500 and 5 MB, 3:1. Animations stay at their original size. Smaller files cost less to store.</p><p>'+(network==='devnet'?'Devnet accepts free storage only. Use a small image or leave artwork blank.':'')+'</p><p>Your artwork, description and links will be public and permanent, even if the vote fails. Voting starts once Turbo accepts the upload for Arweave.</p>'+btn('Review proposal','review')+'<div id="receipt"></div>')
  let saved;try{saved=localStorage.getItem(storageKey(mint))}catch{}
  if(saved){
-  $('#receipt').innerHTML='<p>You have a saved receipt.</p>'+btn('Resume without signing','resume')
-  on('resume',()=>recover(JSON.parse(saved)))
+  const body=JSON.parse(saved)
+  app.innerHTML=page('Signed proposal · '+network,'Resume your submission','<p>This browser has a saved transaction for this mint. Continue with the existing receipt. No new payment or signature is needed.</p><div id="receipt"><small>'+esc(body.tx)+'</small><div class="actions">'+btn('Resume without signing','resume')+'</div></div>')
+  on('resume',()=>recover(body))
+  return
  }
  on('review',async()=>{
  const keys=['name','description','website','social']
@@ -171,29 +186,42 @@ function editor(mint){
  const profile=manifest({mint,round:crypto.randomUUID().replaceAll('-',''),...values,...fields})
  const id=await digest(profile),bytes=sizes(profile).reduce((a,b)=>a+b,0)
  const artwork=views.join('')
- alertBox('<h3>'+esc(profile.name)+'</h3>'+artwork+'<p>Full profile · '+(bytes/1000).toFixed(1)+' KB including artwork</p><p>'+esc(profile.description)+'</p><small>'+esc(profile.website)+'<br>'+esc(profile.social)+'<br>SHA256 '+id+'</small><p>Permanent public upload to Arweave. Capacity is checked before signing. Another wallet could take the last slot before your memo finalizes. Network and storage payments are nonrefundable.</p>'+btn(connected()?'Check fee':'Connect and check fee','publish'))
- on('publish',async()=>{
-  const pair=await wallet()
-  if(!pair)return
-  const [w,account]=pair,payload={profile,account}
-  const {blockhash,id:server,network:chain,fee,payment}=await get('',{...payload,action:'prepare'})
-  if(server!==id||network!==chain||!Number.isSafeInteger(fee)||fee<0)throw Error('Manifest or network mismatch')
-  const tx=transaction(account,blockhash,memoText(mint,id,true),payment,network)
-  const sol=n=>(n/1e9).toFixed(9).replace(/0+$/,'').replace(/\.$/,'')+' SOL'
-  const cost=payment?.lamports||0
-  const details=payment?'<p>One transfer to Turbo and two memos. Verify the recipient and amount. Reject extra instructions. The transfer funds this proposal’s storage credits. If Turbo waives a charge or the rate changes, any unused credits stay with this proposal.</p><small>Turbo '+esc(payment.recipient)+'<br>Storage credit account '+esc(payment.destination)+'</small>':'<p>One memo only. Reject transfers or any extra instruction.</p>'
-  alertBox('<h3>One transaction · '+network+'</h3><p>Arweave storage ('+bytes.toLocaleString('en-US')+' bytes) · '+(cost?sol(cost):'Free')+'<br>OTR listing fee · 0 SOL<br>Solana network fee · '+sol(fee)+'<br><strong>Total · '+sol(cost+fee)+'</strong></p>'+details+'<small>'+esc(account)+'<br>Mint '+esc(mint)+'<br>SHA256 '+id+'</small><p>Payment and upload are separate steps. If the upload stalls, resume with your receipt.</p>'+btn(network==='mainnet'?'Sign on mainnet · '+sol(cost+fee):'Sign and publish','sendMemo'))
-  on('sendMemo',async()=>{
-   checkAccount(w,account)
-   if(Object.keys(files).length)await saveArt(id,files)
-   let result
-   try{checkAccount(w,account);result=await w.signAndSendTransaction(tx)}
-   catch(e){if(Object.keys(files).length)await clearArt(id).catch(()=>{});throw e}
-   const body={...payload,payment,action:'publish',tx:result.signature||result}
-   try{localStorage.setItem(storageKey(mint),JSON.stringify(body))}catch{}
-   dlg.close()
-   await recover(body)
-  })
+ const pair=await wallet()
+ if(!pair||!inputs.name.isConnected)return
+ const [w,account]=pair,payload={profile,account}
+ const sol=n=>(n/1e9).toFixed(9).replace(/0+$/,'').replace(/\.$/,'')+' SOL'
+ const summary='<div class="label">Review proposal · '+network+'</div><h3>'+esc(profile.name)+'</h3><div class="proposal-art">'+artwork+'</div><p>'+esc(profile.description)+'</p><small>'+[profile.website,profile.social].filter(Boolean).map(esc).join('<br>')+'</small>'
+ alertBox(summary+'<p id="fee" role="status">Getting the storage and network fees…</p>')
+ const panel=$('#fee')
+ let quote
+ try{quote=await get('',{...payload,action:'prepare'})}
+ catch(e){panel.className='field-error';panel.setAttribute('role','alert');panel.textContent=e.message;return}
+ const {blockhash,id:server,network:chain,fee,payment}=quote
+ if(!panel.isConnected||!dlg.open||!inputs.name.isConnected)return
+ checkAccount(w,account)
+ if(server!==id||network!==chain||!Number.isSafeInteger(fee)||fee<0)throw Error('Manifest or network mismatch')
+ const tx=transaction(account,blockhash,memoText(mint,id,true),payment,network)
+ const cost=payment?.lamports||0
+ const details=payment?'<small>Turbo recipient · '+esc(payment.recipient)+'<br>Storage credit account · '+esc(payment.destination)+'</small><p>One storage transfer and two memos. Any unused Turbo credits stay with the proposal.</p>':'<p>One memo. No SOL transfer.</p>'
+ panel.outerHTML='<p>Storage · '+sol(cost)+'<br>Network estimate · '+sol(fee)+'<br>OTR · 0 SOL<br><strong>Estimated total · '+sol(cost+fee)+'</strong></p><small>Wallet priority fees can change the total. Check the final amount in your wallet.</small><details><summary>Transaction details</summary>'+details+'<small>Account · '+esc(account)+'<br>Mint · '+esc(mint)+'<br>SHA256 · '+id+'<br>'+bytes+' bytes</small></details><p>Public, permanent upload. Payment and upload are separate. If interrupted, resume with your receipt.</p>'+btn('Submit','sendMemo')
+ on('sendMemo',async()=>{
+  checkAccount(w,account)
+  const key=storageKey(mint)
+  if(localStorage.getItem(key))throw Error('A signed submission already exists. Resume without signing.')
+  if(Object.keys(files).length)await saveArt(id,files)
+  const request={...payload,payment,action:'publish'}
+  // Check storage availability before requesting a real signature.
+  const probe=key+':probe'
+  localStorage.setItem(probe,JSON.stringify(request))
+  localStorage.removeItem(probe)
+  if(!dlg.open||!inputs.name.isConnected)return
+  checkAccount(w,account)
+  if(localStorage.getItem(key))throw Error('A signed submission already exists. Resume without signing.')
+  const result=await w.signAndSendTransaction(tx)
+  const body={...request,tx:result.signature||result}
+  try{localStorage.setItem(key,JSON.stringify(body))}catch{body.temporary=true}
+  dlg.close()
+  await recover(body)
  })
  })
 }

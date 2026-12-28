@@ -63,17 +63,17 @@ export async function storageLamports(items,read=request){
  }
  demand(false,'The SOL conversion rate changed during review. Check the fee again. No transaction sent.')
 }
-export async function quote(store,id,items){
+export async function quote(store,id,items,client=turboClient){
  const total=items.reduce((a,b)=>a+b,0)
- if(cluster()==='devnet'){
-  demand(await free(await turboClient(await signer(store)),total,items),'Devnet cannot pay real SOL. For this pilot use a smaller profile or omit the images.')
-  return null
+ // Use the shared signer's actual allowance. Never fund an entire profile
+ // when the same uploader has already confirmed it fits for free.
+ if(items.every(n=>n<=105*1024)){
+  const turbo=await client(await signer(store))
+  if(await free(turbo,total,items))return null
  }
+ demand(cluster()==='mainnet','Devnet accepts only free uploads. Use smaller images or omit artwork.')
  const lamports=await storageLamports(items)
- if(lamports===0){
-  demand(await free(await turboClient(await signer(store)),total,items),'Could not confirm a zero-cost upload. No transaction sent.')
-  return null
- }
+ demand(lamports>0,'Cannot confirm a free upload. No transaction sent.')
  return {lamports,recipient:turboRecipient,destination:(await signer(store,id)).publicKey.toBase58()}
 }
 async function item(claim,turbo,raw,role,type){

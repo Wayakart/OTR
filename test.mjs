@@ -359,3 +359,15 @@ test('accept wallet fee instructions and payer assertion without relaxing either
   for(const bad of [[...a,a[2]],[a[0],...a],a.slice(0,4),[...a.slice(0,-1),{...checkIx,accounts:[1]}],[...a.slice(0,-1),{...checkIx,data:'1'}],[...a.slice(0,-1),{...checkIx,programIdIndex:99}]])await assert.rejects(verify(bad))
  })
 })
+
+import {quote} from './archive.mjs'
+test('confirmed allowance covers the complete test profile without a SOL transfer',async t=>{
+ const env=process.env.VERCEL_ENV
+ t.after(()=>{if(env===undefined)delete process.env.VERCEL_ENV;else process.env.VERCEL_ENV=env})
+ process.env.VERCEL_ENV='production'
+ let data
+ const store={get:async()=>data?{stream:new Response(data).body}:null,put:async(k,d)=>{data=d}}
+ const client=async()=>({getFreeStatus:async()=>({bytesRemaining:10485760})})
+ assert.equal(await onCluster('mainnet',()=>quote(store,'profile',[674,77666,45346],client)),null)
+ await assert.rejects(onCluster('devnet',()=>quote(store,'profile',[674,77666,45346],async()=>({getFreeStatus:async()=>({bytesRemaining:70000})}))),/only free/)
+})

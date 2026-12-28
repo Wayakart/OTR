@@ -79,7 +79,7 @@ await p.fill('#name','OTR Field Test');await p.fill('#description','A disposable
 await p.fill('#website','https://example.org')
 await p.setInputFiles('#icon','public/home.jpg')
 await p.click('#review');await shot('Review profile and SHA-256 digest')
-await p.click('#publish');await p.click('#sendMemo');await p.locator('#receipt small').waitFor();await shot('Submit a single signed Memo instruction')
+await p.click('#sendMemo');await p.locator('#receipt small').waitFor();await shot('Submit a single signed Memo instruction')
 await p.locator('#endorse').waitFor({timeout:55000})
 await shot('Finalized on devnet and indexed')
 await p.click('#callout');await shot('Pump callout prepared without posting');await p.click('.close')

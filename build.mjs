@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto'
 import {build} from 'esbuild'
 import fs from 'node:fs'
 await build({entryPoints:['client.mjs'],bundle:true,minify:true,outfile:'public/app.js',inject:['buffer.mjs'],define:{'process.env.NODE_ENV':'"production"','global':'globalThis'}})
@@ -65,6 +66,16 @@ if(process.platform==='linux'){
  await p.getByRole('button',{name:'Phantom',exact:true}).click()
  await p.getByText('1111…1111',{exact:true}).waitFor()
  await p.goto('https://localhost/?network=mainnet#new/So11111111111111111111111111111111111111112')
+ let prepares=0
+ await p.route('**/api/registry**',async r=>{
+  if(r.request().method()!=='POST')return r.fallback()
+  const b=r.request().postDataJSON()
+  if(b.action!=='prepare')return r.fulfill({status:503,json:{error:'Temporary storage outage'}})
+  prepares++
+  const id=createHash('sha256').update(JSON.stringify(b.profile)).digest('hex')
+  return r.fulfill({json:{id,network:'mainnet',fee:5000,payment:null,blockhash:'11111111111111111111111111111111'}})
+ })
+ await p.evaluate(()=>{window.phantom.solana.signAndSendTransaction=async()=>({signature:'mock-signed-receipt'})})
  await p.fill('#name','QA')
  await p.fill('#website','bad link')
  await p.fill('#social','example.org')
@@ -76,10 +87,19 @@ if(process.platform==='linux'){
  await p.fill('#website','example.org')
  await p.fill('#social','@example')
  await p.click('#review')
- await p.locator('#publish').waitFor()
+ await p.getByRole('button',{name:'Submit',exact:true}).waitFor()
  const review=await p.locator('#pop').innerText()
  if(!review.includes('https://example.org/')||!review.includes('https://x.com/example')||!await p.locator('#pop img').count())throw Error('Incomplete corrected proposal')
- await p.click('#pop + .close, dialog[open] .close')
+ if(!review.includes('Estimated total')||review.includes('Check fee')||prepares!==1)throw Error('Unexpected submission flow')
+ await p.click('#sendMemo')
+ await p.locator('#receipt [role=alert]').waitFor()
+ if(!await p.locator('#review').isDisabled())throw Error('Repeat payment enabled')
+ await p.reload()
+ await p.getByRole('button',{name:'Resume without signing'}).waitFor()
+ if(await p.locator('#review').count()||prepares!==1)throw Error('Receipt did not replace form')
+ await p.click('#resume')
+ await p.locator('#receipt [role=alert]').waitFor()
+ console.log('Single submit and no-sign restored receipt passed')
  await p.setViewportSize({width:375,height:780})
  if(await p.evaluate(()=>document.querySelector('header').scrollWidth>innerWidth))throw Error('Mobile wallet overflow')
  console.log('Wallet, inline validation, artwork retention and mobile header passed')
