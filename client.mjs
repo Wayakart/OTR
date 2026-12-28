@@ -250,14 +250,26 @@ function editor(mint){
  const summary='<div class="label">Review proposal · '+network+'</div><h3>'+esc(profile.name)+'</h3><div class="proposal-art">'+artwork+'</div><p>'+esc(profile.description)+'</p><small>'+[profile.website,profile.social].filter(Boolean).map(esc).join('<br>')+'</small>'
  alertBox(summary+'<p id="fee" role="status">Getting the storage and network fees…</p>')
  const panel=$('#fee')
- let quote
+ const current=()=>panel.isConnected&&dlg.open&&inputs.name.isConnected
+ async function prepareReview(retry=false){
+ if(!current())return
+ panel.className=''
+ panel.setAttribute('role','status')
  try{
+  if(retry||!sitekey){
+   panel.textContent='Checking verification settings…'
+   const cfg=await get('?config=1')
+   if(cfg.network!==network)throw Error('Network changed. Reopen your proposal.')
+   if(!current())return
+   sitekey=cfg.turnstile
+  }
+  delete payload.proof
+  delete payload.time
   panel.textContent='Preparing proposal…'
   Object.assign(payload,await authorize('proposal',id,account,panel))
+  if(!current())return
   panel.textContent='Getting the storage and network fees…'
-  quote=await get('',{...payload,action:'prepare'})
- }
- catch(e){panel.className='field-error';panel.setAttribute('role','alert');panel.textContent=e.message;return}
+  const quote=await get('',{...payload,action:'prepare'})
  const {blockhash,id:server,network:chain,fee,payment}=quote
  if(!panel.isConnected||!dlg.open||!inputs.name.isConnected)return
  checkAccount(w,account)
@@ -265,7 +277,7 @@ function editor(mint){
  const tx=transaction(account,blockhash,memoText(mint,id,true),payment,network)
  const cost=payment?.lamports||0
  const details=payment?'<small>Turbo recipient · '+esc(payment.recipient)+'<br>Storage credit account · '+esc(payment.destination)+'</small><p>One storage transfer and two memos. Any unused Turbo credits stay with the proposal.</p>':'<p>One memo. No SOL transfer.</p>'
- panel.outerHTML='<p>Storage · '+sol(cost)+'<br>Network estimate · '+sol(fee)+'<br>OTR · 0 SOL<br><strong>Estimated total · '+sol(cost+fee)+'</strong></p><small>Wallet priority fees can change the total. Check the final amount in your wallet.</small><details><summary>Transaction details</summary>'+details+'<small>Account · '+esc(account)+'<br>Mint · '+esc(mint)+'<br>SHA256 · '+id+'<br>'+bytes+' bytes</small></details><p>Uploads are public and permanent. A slot can fill before confirmation. Fees may still apply if registration fails. If interrupted, resume in this browser without paying again.</p>'+btn('Submit','sendMemo')
+ panel.outerHTML='<p>Storage · '+sol(cost)+'<br>Network estimate · '+sol(fee)+'<br>OTR · 0 SOL<br><strong>Estimated total · '+sol(cost+fee)+'</strong></p><small>Wallet priority fees can change the total. Check the final amount in your wallet.</small><details><summary>Transaction details</summary>'+details+'<small>Account · '+esc(account)+'<br>Mint · '+esc(mint)+'<br>SHA256 · '+id+'<br>'+bytes+' bytes</small></details><p>Uploads are public and permanent. A slot can fill before confirmation. Fees may still apply if registration fails. If interrupted, resume in this browser without paying again.</p>'+btn('Submit CTO','sendMemo')
  on('sendMemo',async()=>{
   checkAccount(w,account)
   const key=storageKey(mint)
@@ -285,6 +297,19 @@ function editor(mint){
   dlg.close()
   await recover(body)
  })
+ }catch(e){
+  if(!current())return
+  panel.className='field-error'
+  panel.setAttribute('role','alert')
+  panel.textContent=e.message+' No transaction sent. '
+  panel.insertAdjacentHTML('afterend',btn('Try again','retryReview','light'))
+  on('retryReview',async()=>{
+   $('#retryReview').remove()
+   await prepareReview(true)
+  })
+ }
+ }
+ await prepareReview()
  })
 }
 async function claim(id){

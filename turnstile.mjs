@@ -27,6 +27,6 @@ export function turnstile(secret,sitekey,post=fetch){
   },
   check(body,domain,network,now){
    const expected=grant(body,domain,network,now)
-   demand(typeof body.proof==='string'&&/^[0-9a-f]{64}$/.test(body.proof)&&timingSafeEqual(Buffer.from(expected),Buffer.from(body.proof)),'Verification required. Refresh and try again.')
+   demand(typeof body.proof==='string'&&/^[0-9a-f]{64}$/.test(body.proof)&&timingSafeEqual(Buffer.from(expected),Buffer.from(body.proof)),'Verification required. Please retry the browser check.')
   }}
 }

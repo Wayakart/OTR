@@ -4,6 +4,15 @@ import {build} from 'esbuild'
 import fs from 'node:fs'
 await build({entryPoints:['client.mjs'],bundle:true,minify:true,outfile:'public/app.js',inject:['buffer.mjs'],define:{'process.env.NODE_ENV':'"production"','global':'globalThis'}})
 import {sources as files} from './sources.mjs'
+// A new bundle gets its own URL even if the previous script is cached.
+if(process.env.VERCEL){
+ const hash=createHash('sha256').update(fs.readFileSync('public/app.js')).digest('hex').slice(0,20)
+ const script='app.js.'+hash+'.js'
+ fs.copyFileSync('public/app.js','public/'+script)
+ const html=fs.readFileSync('public/index.html','utf8').replace(/src="\/app\.js(?:\.[a-f0-9]+\.js)?"/,'src="/'+script+'"')
+ if(!html.includes('src="/'+script+'"'))throw Error('Missing versioned bundle')
+ fs.writeFileSync('public/index.html',html)
+}
 fs.mkdirSync('public/source',{recursive:true})
 for(const f of files)fs.copyFileSync(f,'public/source/'+f.replace('/','-')+'.txt')
 // Render the public walkthrough from the same browser bundle, without any wallets.
@@ -13,7 +22,7 @@ if(process.platform==='linux'){
  const browser=await chromium.launch({args:runtime.args,executablePath:await runtime.executablePath(),headless:true})
  try{
  const p=await browser.newPage({viewport:{width:1400,height:840}})
- await p.route('**/*',r=>{const {pathname:path,searchParams}=new URL(r.request().url());return path.startsWith('/api')?r.fulfill({json:r.request().url().includes('config=1')?{network:searchParams.get('network')||'mainnet',mainnetEnabled:true}:r.request().url().includes('capacity=1')?{used:0,limit:5}:[]}):r.fulfill({path:'public'+(path==='/'?'/index.html':path)})})
+ await p.route('**/*',r=>{const {pathname:path,searchParams}=new URL(r.request().url());return path.startsWith('/api')?r.fulfill({json:r.request().url().includes('config=1')?{network:searchParams.get('network')||'mainnet',mainnetEnabled:true,turnstile:"test-key"}:r.request().url().includes('capacity=1')?{used:0,limit:5}:[]}):r.fulfill({path:'public'+(path==='/'?'/index.html':path)})})
  await p.goto('https://localhost/')
  for(const k of ['home','demo','methods','nine','ten','api','source','registry']){
  if(['nine','ten'].includes(k))await p.click('#plus',{timeout:3000})
@@ -69,13 +78,22 @@ if(process.platform==='linux'){
  await p.getByRole('button',{name:'Phantom',exact:true}).click()
  await p.getByText('So11…1112',{exact:true}).waitFor()
  await p.goto('https://localhost/?network=mainnet#new/So11111111111111111111111111111111111111112')
- let prepares=0
+ let prepares=0,checks=0,grant
+ await p.route('https://challenges.cloudflare.com/**',r=>r.fulfill({contentType:'application/javascript',body:"window.turnstile={render:(target,o)=>{if(o.sitekey==='test-key'&&o.action==='proposal')o.callback('test-token');return 1},remove(){}}"}))
  await p.route('**/api/registry**',async r=>{
   if(r.request().method()!=='POST')return r.fallback()
   const b=r.request().postDataJSON()
+  if(b.action==='challenge'){
+   checks++
+   if(b.token!=='test-token'||b.purpose!=='proposal')throw Error('Unexpected verification')
+   grant={id:b.id,account:b.account,proof:'test-proof-'+checks}
+   return r.fulfill({json:{proof:grant.proof}})
+  }
   if(b.action!=='prepare')return r.fulfill({status:503,json:{error:'Temporary storage outage'}})
   prepares++
   const id=createHash('sha256').update(JSON.stringify(b.profile)).digest('hex')
+  if(grant?.id!==id||grant.account!==b.account||grant.proof!==b.proof)throw Error('Missing bound verification')
+  if(prepares===1)return r.fulfill({status:400,json:{error:'Verification required. Please retry the browser check.'}})
   return r.fulfill({json:{id,network:'mainnet',fee:5000,payment:null,blockhash:'11111111111111111111111111111111'}})
  })
  await p.evaluate(()=>{window.phantom.solana.signAndSendTransaction=async()=>({signature:'mock-signed-receipt'})})
@@ -90,19 +108,22 @@ if(process.platform==='linux'){
  await p.fill('#website','example.org')
  await p.fill('#social','@example')
  await p.click('#review')
- await p.getByRole('button',{name:'Submit',exact:true}).waitFor()
+ await p.locator('#fee[role=alert]').waitFor()
+ if(await p.locator('#sendMemo').count()||!await p.locator('#pop img').count())throw Error('Verification did not preserve review')
+ await p.click('#retryReview')
+ await p.getByRole('button',{name:'Submit CTO',exact:true}).waitFor()
  const review=await p.locator('#pop').innerText()
  if(!review.includes('https://example.org/')||!review.includes('https://x.com/example')||!await p.locator('#pop img').count())throw Error('Incomplete corrected proposal')
- if(!review.includes('Estimated total')||review.includes('Check fee')||prepares!==1)throw Error('Unexpected submission flow')
+ if(!review.includes('Estimated total')||review.includes('Check fee')||prepares!==2||checks!==2)throw Error('Unexpected submission flow')
  await p.click('#sendMemo')
  await p.locator('#receipt [role=alert]').waitFor()
  if(!await p.locator('#review').isDisabled())throw Error('Repeat payment enabled')
  await p.reload()
  await p.getByRole('button',{name:'Resume without signing'}).waitFor()
- if(await p.locator('#review').count()||prepares!==1)throw Error('Receipt did not replace form')
+ if(await p.locator('#review').count()||prepares!==2||checks!==2)throw Error('Receipt did not replace form')
  await p.click('#resume')
  await p.locator('#receipt [role=alert]').waitFor()
- console.log('Single submit and no-sign restored receipt passed')
+ console.log('Verification retry, Submit CTO and no-sign restored receipt passed')
  await p.setViewportSize({width:375,height:780})
  if(await p.evaluate(()=>document.querySelector('header').scrollWidth>innerWidth))throw Error('Mobile wallet overflow')
  console.log('Wallet, inline validation, artwork retention and mobile header passed')
