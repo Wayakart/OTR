@@ -73,7 +73,7 @@ function openMenu(){
  return new Promise(done=>modal.addEventListener('close',done,{once:true}))
 }
 button.onclick=openMenu
-export function connected(){return !!session}
+export function connected(){return session?{address:session.address}:null}
 export function checkAccount(w,address){
  if(session?.provider!==w||session.address!==address||(w.publicKey&&newPublicKey(w.publicKey)!==address))throw Error('Wallet changed. Review the proposal again with the current account.')
 }

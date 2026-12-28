@@ -1,5 +1,6 @@
 {
-  "buildCommand": "npm test && npm run build",
+  "installCommand": "npm ci",
+  "buildCommand": "npm audit --audit-level=high && npm audit --prefix cloudflare --package-lock-only --audit-level=high && npm test && npm run build",
   "outputDirectory": "public",
   "rewrites": [
     {

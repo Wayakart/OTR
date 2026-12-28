@@ -9,3 +9,9 @@ The production site uses Cloudflare Turnstile before proposals and wallet messag
 There are no manual review files. Treat the independent holder count as an estimate and every destination as untrusted. URL syntax checks, flags and balance checks cannot certify a site. Review the public evidence and use independent verification. Current administration of the collector, storage and RPC access remains centralized. Use private reporting for implementation concerns. This pilot has no independent security audit.
 
 Do not commit key files, credentials, test identities with real funds or .env files. Use dedicated test storage. Never enable a mainnet network flag on a preview. Every submitted profile is intended for permanent public storage, even if rejected. Do not upload private information. No ballot needs a permanent media upload.
+
+## Dependency checks
+
+Use npm ci in the repository root and npm ci --prefix cloudflare for Worker tooling. Commit both lockfiles with dependency changes. Run npm audit in both directories, including development packages. The site build stops on high or critical findings in either lockfile.
+
+The server uploads Solana data items directly to Turbo using Node and TweetNaCl. The archive key is separate from the user's wallet. Tests compare a fixed item with the previous SDK output and reject mismatched receipt IDs. When changing the Solana client, recheck the jayson override with browser bundling and an RPC read.

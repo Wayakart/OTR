@@ -1,3 +1,4 @@
+import {sources} from './sources.mjs'
 import {challenge} from './challenge.mjs'
 import {wallet,checkAccount,connected} from './connect.mjs'
 import {formFields} from './form.mjs'
@@ -47,7 +48,7 @@ function eligibilityMarkup(r){
  const own=rows.findIndex(v=>v.account===connected()?.address)
  const render=(v,i)=>'<p><strong>'+(v.account===connected()?.address?'Your ':esc(v.account.slice(0,5))+'…'+esc(v.account.slice(-4))+' · ')+(v.action==='flag'?'flag':'vote')+'</strong> · Pending eligibility · <span data-wait="'+i+'"></span></p>'
  const rest=rows.map((v,i)=>i===own?'':render(v,i)).join('')
- return '<section id="eligibility" aria-label="Pending eligibility">'+(own>=0?render(rows[own],own):'')+(rows.length>3?'<details><summary>Pending signatures ('+rows.length+')</summary>'+rest+'</details>':rest)+'</section>'+holdRule
+ return '<section id="eligibility" aria-label="Pending eligibility">'+(own>=0?render(rows[own],own):'')+(rows.length>3?'<details><summary>'+(own>=0?'Other pending signatures':'Pending signatures')+' ('+(rows.length-(own>=0?1:0))+')</summary>'+rest+'</details>':rest)+'</section>'+holdRule
 }
 function renderTimers(r){
  document.querySelectorAll('[data-wait]').forEach(el=>{
@@ -264,7 +265,7 @@ function editor(mint){
  const tx=transaction(account,blockhash,memoText(mint,id,true),payment,network)
  const cost=payment?.lamports||0
  const details=payment?'<small>Turbo recipient · '+esc(payment.recipient)+'<br>Storage credit account · '+esc(payment.destination)+'</small><p>One storage transfer and two memos. Any unused Turbo credits stay with the proposal.</p>':'<p>One memo. No SOL transfer.</p>'
- panel.outerHTML='<p>Storage · '+sol(cost)+'<br>Network estimate · '+sol(fee)+'<br>OTR · 0 SOL<br><strong>Estimated total · '+sol(cost+fee)+'</strong></p><small>Wallet priority fees can change the total. Check the final amount in your wallet.</small><details><summary>Transaction details</summary>'+details+'<small>Account · '+esc(account)+'<br>Mint · '+esc(mint)+'<br>SHA256 · '+id+'<br>'+bytes+' bytes</small></details><p>Public, permanent upload. Payment and upload are separate. If interrupted, resume with your receipt.</p>'+btn('Submit','sendMemo')
+ panel.outerHTML='<p>Storage · '+sol(cost)+'<br>Network estimate · '+sol(fee)+'<br>OTR · 0 SOL<br><strong>Estimated total · '+sol(cost+fee)+'</strong></p><small>Wallet priority fees can change the total. Check the final amount in your wallet.</small><details><summary>Transaction details</summary>'+details+'<small>Account · '+esc(account)+'<br>Mint · '+esc(mint)+'<br>SHA256 · '+id+'<br>'+bytes+' bytes</small></details><p>Uploads are public and permanent. A slot can fill before confirmation. Fees may still apply if registration fails. If interrupted, resume in this browser without paying again.</p>'+btn('Submit','sendMemo')
  on('sendMemo',async()=>{
   checkAccount(w,account)
   const key=storageKey(mint)
@@ -362,11 +363,12 @@ function route(){
  if(k==='new')return editor(v)
  if(k==='claim')return claim(v)
  if(k==='demo')return demo()
+ if(k==='vote'){app.innerHTML=page('Holder voting','Vote on a proposal','<p>Choose an open proposal and review its links before you sign. Voting is free with Phantom.</p>'+liveSection+'<div class="actions">'+link('#registry','Look up a mint')+link('#proposal','Voting rules')+link('#demo','Try the demo')+'</div>');return liveCards()}
  if(k==='methods')return demo(8,true)
  if(k==='roadmap')return app.innerHTML=page('Open Token Registry','What comes next?',roadmap)
  if(k==='proposal')return app.innerHTML=page('Voting rules','One proposal per mint.',steps+holdRule+'<article><h3>How it works</h3><p>A proposal becomes pending when 3 independent holders endorse it. Approval requires 10 independent holders. Buy at minute 30 and sign right away, and your vote can count at minute 35. If quorum arrives early, the update waits until minute 15. After 15 minutes, qualifying proposals publish as soon as balances are verified. If the threshold is still unmet one hour after registration, the proposal expires and anyone can start again. No reviewer signs off.</p><h3>What counts as an independent holder?</h3><p>OTR estimates which wallets belong together using shared transactions, token transfers and closely timed activity. Linked wallets count as one holder. For example, if 2 of 11 wallets are linked and the rest are independent, that counts as 10 votes.</p><p>These estimates can miss connections or link unrelated traders. OTR cannot verify that each holder is a different person. Reports from 3 independent holders quarantine the update.</p><p>A new vote leaves the last approved profile in place. This pilot collects signatures on one relay. Anyone can replay them.</p>'+link('#roadmap','Roadmap ↗')+'</article>')
  if(k==='api')return app.innerHTML=page('Terminal integration','Index approved links.','<p>Poll the latest snapshot. Replace cached records on success only. Recent updates cover 24 hours. The CTO feed includes claimDate. Use the status API to surface pending counts without links. The waiting field counts signatures awaiting five minutes of holding. The verified field counts independent holders who qualify for approval. Refresh at nextEligibility and wait for the approved feed. Treat raw profiles as untrusted.</p>'+['/token-profiles/latest/v1','/token-profiles/recent-updates/v1','/community-takeovers/latest/v1','/api/registry','/v1/events'].map(s=>'<a href="'+scoped(s)+'"><pre>GET '+scoped(s)+'</pre></a>').join('')+'<p>Replay per mint using the last seq. On approved, replaced or quarantined, refresh the snapshot.</p><pre>GET /v1/events?mint={mint}&amp;after={seq}</pre><pre>GET /v1/solana/{mint}</pre>')
- if(k==='source')return app.innerHTML=page('Apache 2.0 / v0.5','Open by design.','<p>Review the rules, implementation and tests. This pilot has no automatic creator privileges. Wallet grouping uses public heuristics. <a class="text" href="https://github.com/Wayakart/OTR">View Wayakart/OTR on GitHub ↗</a></p>'+['README.md','turnstile.mjs','challenge.mjs','cluster.mjs','SECURITY.md','indexer.mjs','devnet-test.mjs','protocol.mjs','archive.mjs','payment.mjs','media.mjs','media-store.mjs','editor-media.mjs','pump.mjs','chain.mjs','store.mjs','voting-store.mjs','replay.mjs','api/registry.js','api/settle.js','client.mjs','connect.mjs','form.mjs','test.mjs','public/index.html','public/style.css','build.mjs','buffer.mjs','vercel.json','package.json','LICENSE'].map(f=>'<a class="item" href="/source/'+f.replace('/','-')+'.txt">'+f+' ↗</a>').join(''))
+ if(k==='source')return app.innerHTML=page('Apache 2.0 / v0.5','Open by design.','<p>Review the rules, implementation and tests. This pilot has no automatic creator privileges. Wallet grouping uses public heuristics. <a class="text" href="https://github.com/Wayakart/OTR">View Wayakart/OTR on GitHub ↗</a></p>'+sources.map(f=>'<a class="item" href="/source/'+f.replace('/','-')+'.txt">'+f+' ↗</a>').join(''))
  home()
  }).catch(e=>alertBox('<h3>Couldn’t load this record</h3><p>'+esc(e.message)+'</p>'+link('#home','Home')))
 }
@@ -382,7 +384,7 @@ get('?config=1'+(requested===undefined?'':'&network='+encodeURIComponent(request
  // Never carry an open claim or a payment into another network.
  if($('#swap'))$('#swap').onclick=e=>{
   if(location.hash.startsWith('#new/')&&!confirm('Switch networks and leave this draft?')){e.preventDefault();return}
-  e.currentTarget.hash=['#registry','#demo','#api','#proposal','#roadmap','#source','#methods'].includes(location.hash)?location.hash:'#registry'
+  e.currentTarget.hash=['#registry','#demo','#api','#proposal','#roadmap','#source','#methods','#vote'].includes(location.hash)?location.hash:'#registry'
  }
  window.onhashchange=route
  route()

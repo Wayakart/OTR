@@ -532,3 +532,18 @@ test('unchanged history reuses evidence, while a newer purchase restarts eligibi
  assert.equal(await recheckSince(v,'M',6,1320000,call),1300000)
  assert.equal(reads,1)
 })
+
+import {solanaItem,turboClient} from './turbo.mjs'
+import {Keypair} from '@solana/web3.js'
+test('Turbo Solana item matches the previous SDK reference bytes and ID',()=>{
+ const pair=Keypair.fromSeed(new Uint8Array(32).fill(9))
+ const tags=[{name:'Content-Type',value:'application/json'},{name:'OTR-Role',value:'profile'}]
+ const {body,id}=solanaItem(pair,Buffer.from('OTR test'),tags)
+ assert.equal(id,'Lojt3Kgq0wH6bdFZX8_78dmRMH25pDByl6qSjf1gDa8')
+ assert.equal(createHash('sha256').update(body).digest('hex'),'81b3fd3c1f81c0260a1a960f81982b9361c1d6e43fdd16e6bfec1c2a67220201')
+})
+test('Turbo rejects mismatched receipts and malformed allowances',async()=>{
+ const client=turboClient(Keypair.generate(),async()=>Response.json({id:'wrong',bytesRemaining:-1}))
+ await assert.rejects(client.getFreeStatus(),/Invalid Turbo allowance/)
+ await assert.rejects(client.uploadFile({fileStreamFactory:()=>[Buffer.from('test')],fileSizeFactory:()=>4,dataItemOpts:{tags:[]}}),/receipt does not match/)
+})

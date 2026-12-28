@@ -3,7 +3,7 @@ import {manifest} from './protocol.mjs'
 import {build} from 'esbuild'
 import fs from 'node:fs'
 await build({entryPoints:['client.mjs'],bundle:true,minify:true,outfile:'public/app.js',inject:['buffer.mjs'],define:{'process.env.NODE_ENV':'"production"','global':'globalThis'}})
-const files=['turnstile.mjs','challenge.mjs','README.md','LICENSE','SECURITY.md','protocol.mjs','cluster.mjs','archive.mjs','payment.mjs','media.mjs','media-store.mjs','editor-media.mjs','pump.mjs','chain.mjs','store.mjs','voting-store.mjs','replay.mjs','indexer.mjs','devnet-test.mjs','client.mjs','form.mjs','connect.mjs','api/registry.js','api/settle.js','public/index.html','public/style.css','build.mjs','buffer.mjs','vercel.json','package.json','test.mjs']
+import {sources as files} from './sources.mjs'
 fs.mkdirSync('public/source',{recursive:true})
 for(const f of files)fs.copyFileSync(f,'public/source/'+f.replace('/','-')+'.txt')
 // Render the public walkthrough from the same browser bundle, without any wallets.
@@ -126,10 +126,26 @@ if(process.platform==='linux'){
  const start=await clock.innerText()
  await p.waitForFunction(t=>document.querySelector('[data-wait]')?.textContent!==t,start,{timeout:3500})
  if(!/^\d:\d\d$/.test(start)||!await p.getByText(/Pending eligibility/).count())throw Error('Eligibility countdown missing')
- console.log('Mobile pending eligibility countdown passed')
+ await p.evaluate(address=>{window.phantom={solana:{isPhantom:true,connect:async()=>({publicKey:{toBase58:()=>address}})}}},profile.mint)
+ await p.click('#connect')
+ await p.getByRole('button',{name:'Phantom',exact:true}).click()
+ await p.locator('#connect').filter({hasText:'So11'}).waitFor()
+ await p.goto('https://localhost/?network=mainnet#registry')
+ await p.locator('#mint').waitFor()
+ await p.goto('https://localhost/?network=mainnet#claim/'+revision)
+ await p.getByText('Your vote',{exact:true}).waitFor()
+ console.log('Mobile pending eligibility countdown and own wallet passed')
  await p.goto('https://localhost/?network=mainnet#proposal')
  await p.getByText(/Approval requires 10 independent holders/).waitFor({timeout:3500})
  await p.getByText(/OTR cannot verify that each holder is a different person/).waitFor({timeout:3500})
  console.log('Independent holder wording passed')
+ await p.click('header a[href="#vote"]')
+ await p.locator('.live-scroll .proposal-card').first().waitFor()
+ if(await p.locator('#plus').count())throw Error('Vote opened demo')
+ await p.click('header a[href="#source"]')
+ await p.locator('main a.item').first().waitFor()
+ const paths=await p.locator('main a.item').evaluateAll(links=>links.map(a=>a.pathname))
+ if(paths.length!==files.length||paths.some((url,i)=>!fs.readFileSync('public'+url).equals(fs.readFileSync(files[i]))))throw Error('Source page mismatch')
+ console.log('Vote navigation and all '+paths.length+' source copies passed')
  }finally{await browser.close()}
 }

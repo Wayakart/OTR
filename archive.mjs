@@ -1,5 +1,5 @@
 import {Keypair} from '@solana/web3.js'
-import bs58 from 'bs58'
+import {turboClient} from './turbo.mjs'
 import {Readable} from 'node:stream'
 import {createHash,createHmac} from 'node:crypto'
 import {turboRecipient} from './payment.mjs'
@@ -25,10 +25,6 @@ async function signer({get,put},paidId){
  const secret=Uint8Array.from(await new Response(file.stream).json())
  // A paid proposal cannot consume another proposal's credits. Never send SOL to these keys.
  return paidId?Keypair.fromSeed(createHmac('sha256',secret).update('otr-storage-v1:'+paidId).digest()):Keypair.fromSecretKey(secret)
-}
-async function turboClient(pair){
- const {TurboFactory,HexSolanaSigner}=await import('@ardrive/turbo-sdk')
- return TurboFactory.authenticated({signer:new HexSolanaSigner(bs58.encode(pair.secretKey)),token:'solana'})
 }
 async function free(turbo,size,items=[size]){
  if(items.some(n=>n>105*1024))return false

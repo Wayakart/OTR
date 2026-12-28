@@ -1,5 +1,5 @@
 import {Transaction,Connection,Keypair,PublicKey,sendAndConfirmTransaction,SystemProgram} from '@solana/web3.js'
-import {MINT_SIZE,TOKEN_PROGRAM_ID,createInitializeMintInstruction,createAssociatedTokenAccountInstruction,getAssociatedTokenAddressSync,createMintToInstruction} from '@solana/spl-token'
+import {devnetMint} from './devnet-mint.mjs'
 import {network} from './chain.mjs'
 import nacl from 'tweetnacl'
 import handler from './api/registry.js'
@@ -19,8 +19,8 @@ assert.equal(await c.getGenesisHash(),'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkr
 const balance=await c.getBalance(payer.publicKey)
 console.log('TEST BALANCE',balance)
 assert(balance>8000000)
-const wallet=Keypair.generate(),mint=Keypair.generate(),m=mint.publicKey,M=m.toBase58(),ata=getAssociatedTokenAddressSync(m,wallet.publicKey)
-const issue=new Transaction().add(SystemProgram.createAccount({fromPubkey:payer.publicKey,newAccountPubkey:m,lamports:await c.getMinimumBalanceForRentExemption(MINT_SIZE),space:MINT_SIZE,programId:TOKEN_PROGRAM_ID}),createInitializeMintInstruction(m,0,payer.publicKey,null),createAssociatedTokenAccountInstruction(payer.publicKey,ata,wallet.publicKey,m),createMintToInstruction(m,ata,payer.publicKey,1))
+const wallet=Keypair.generate(),mint=Keypair.generate(),m=mint.publicKey,M=m.toBase58()
+const {ata,issue}=devnetMint(payer.publicKey,m,wallet.publicKey,await c.getMinimumBalanceForRentExemption(82))
 const minted=await c.sendTransaction(issue,[payer,mint])
 console.log('MINT',M,minted)
 for(let i=0;i<40&&!await c.getAccountInfo(m);i++)await new Promise(r=>setTimeout(r,900))
